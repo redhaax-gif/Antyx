@@ -5,7 +5,7 @@
 
 ## Interface Qt 6 · aperçu interactif
 
-**Simulation uniquement.** Explorez les processus fictifs, filtrez l’arborescence et créez ou
+**Boîtes simulées, diagnostic Linux réel.** Explorez les processus fictifs, filtrez l’arborescence et créez ou
 supprimez des boîtes en mémoire. Les changements disparaissent à la fermeture.
 Les commandes d’exécution et d’arrêt sont désactivées. Cette fenêtre ne protège pas
 les applications de votre ordinateur.
@@ -25,7 +25,23 @@ ctest --test-dir build -C Release --output-on-failure
 
 Démarrez `./build/antyx` sous Linux ou `build\Release\antyx.exe` avec Visual Studio.
 Le moteur Windows fondé sur Sandboxie et les composants Rust sont prévus.
-Les sondes Linux ci-dessous fonctionnent indépendamment de la fenêtre.
+### Vérifier l’isolation de la machine
+
+Sous Linux, ouvrez **Outils → Tester l’isolation Linux**. Le résultat apparaît
+dans le Journal. La commande exécute une sonde fixe avec Python 3 et Bubblewrap.
+Elle crée brièvement des fichiers témoins dans votre dossier personnel et dans
+`/tmp`, et deux récepteurs locaux sur `127.0.0.1`. Elle ne contacte aucun serveur
+externe. Les scripts sont intégrés à l’exécutable Qt.
+
+Un succès concerne les sept contrôles de cette sonde. Il ne valide ni une
+boîte simulée, ni les communications d’une application réelle. La commande
+est désactivée sous Windows. Les deux sondes restent utilisables depuis le terminal.
+
+Pour tester le parcours complet sur Linux après compilation :
+
+```sh
+ANTYX_TEST_LINUX=1 ctest --test-dir build -R '^window$' --output-on-failure
+```
 
 ## Diagnostic en ligne de commande
 

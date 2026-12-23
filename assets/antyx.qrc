@@ -1,6 +1,7 @@
 <RCC>
   <qresource prefix="/">
     <file>shield.png</file>
-    <file>bronze.png</file>
+    <file alias="tests/test_isolation.py">../tests/test_isolation.py</file>
+    <file alias="tools/probe_linux.py">../tools/probe_linux.py</file>
   </qresource>
 </RCC>

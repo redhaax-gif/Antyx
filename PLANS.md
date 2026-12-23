@@ -35,7 +35,7 @@ Principes non négociables :
 
 ### Lot 4 — Intégration Rust et interface Qt6
 - Introduction des modules Rust (parsing de profils, politiques d'isolation, vérifications).
-- Aperçu Qt en simulation disponible. Le raccordement au moteur reste à réaliser. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
+- Aperçu Qt en simulation disponible. Le menu Outils exécute le diagnostic Linux à sept contrôles. Le lancement d’applications reste désactivé. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
 
 ### Lot 5 — Durcissement et distribution
 - Audits de sécurité, tests de régression multiplateformes et paquets gratuits pour Linux Mint et Windows.
