@@ -116,7 +116,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-qpa-plugins
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-qpa-plugins bubblewrap
+          sudo apt-get install -y --no-install-recommends apparmor-profiles
+          profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          if test -f /etc/apparmor.d/bwrap-userns-restrict; then
+            profile=/etc/apparmor.d/bwrap-userns-restrict
+          fi
+          test -f "$profile" || { echo "::error::Profil Bubblewrap absent"; exit 1; }
+          sudo apparmor_parser -r "$profile"
       - if: runner.os == 'Windows'
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
@@ -125,3 +132,15 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release --parallel 2
       - run: ctest --test-dir build -C Release --output-on-failure --timeout 30
+      - name: Tester le diagnostic réel depuis la fenêtre Linux
+        if: runner.os == 'Linux'
+        env:
+          ANTYX_TEST_LINUX: '1'
+        run: |
+          if ! ctest --test-dir build -C Release --output-on-failure --timeout 40 > "$RUNNER_TEMP/qt.log" 2>&1; then
+            cat "$RUNNER_TEMP/qt.log"
+            reason=$(grep -E 'Échec|Failed|Error' "$RUNNER_TEMP/qt.log" | head -2 | tr '\n' ' ' | cut -c1-350 || true)
+            echo "::error::Diagnostic Qt — ${reason:-test interrompu}"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/qt.log"

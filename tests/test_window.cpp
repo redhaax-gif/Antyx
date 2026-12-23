@@ -99,7 +99,8 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     // Interrompre aussi une éventuelle boîte modale inattendue à la suppression.
-    QTimer::singleShot(10000, &app, [] {
+    const bool diagnostic = qgetenv("ANTYX_TEST_LINUX") == "1";
+    QTimer::singleShot(diagnostic ? 40000 : 10000, &app, [] {
         qCritical() << "Délai global dépassé";
         std::_Exit(EXIT_FAILURE);
     });
@@ -227,6 +228,40 @@ int main(int argc, char **argv)
     for (const auto &initiale : noms)
         VERIFIER(chercher(arbre, initiale), "Une boîte initiale a disparu");
     VERIFIER(mentions() > apresCreation, "Suppression absente du journal");
+    auto *controle = fenetre.findChild<QAction *>("isolationCheck");
+    VERIFIER(controle, "Action de diagnostic Linux absente");
+#ifdef Q_OS_LINUX
+    VERIFIER(controle->isEnabled(), "Diagnostic indisponible sous Linux");
+#else
+    VERIFIER(!controle->isEnabled(), "Diagnostic activé hors Linux");
+    VERIFIER(!diagnostic, "Diagnostic réel demandé hors Linux");
+#endif
+    if (diagnostic) {
+        const QString avantTest = journal->toPlainText();
+        controle->trigger();
+        VERIFIER(!controle->isEnabled(), "Diagnostic non verrouillé dès le lancement");
+        VERIFIER(journal->isVisible(), "Journal masqué pendant le diagnostic");
+        VERIFIER(indisponible(lancer) && indisponible(arreter), "Actions réelles déverrouillées");
+        QEventLoop boucle;
+        QTimer limite;
+        limite.setSingleShot(true);
+        QObject::connect(&limite, &QTimer::timeout, &boucle, &QEventLoop::quit);
+        QObject::connect(controle, &QAction::changed, &boucle, [&] {
+            if (controle->isEnabled())
+                boucle.quit();
+        });
+        limite.start(30000);
+        boucle.exec();
+        VERIFIER(limite.isActive() && controle->isEnabled(), "Diagnostic non terminé en 30 s");
+        const QString apresTest = journal->toPlainText();
+        const QString succes = "[Diagnostic Linux] 7 contrôles réussis";
+        VERIFIER(apresTest.startsWith(avantTest), "Historique du journal remplacé");
+        const auto lignes = apresTest.mid(avantTest.size()).split('\n');
+        VERIFIER(lignes.filter("[Diagnostic Linux]") == QStringList{succes},
+                 "Résultat Linux absent, incorrect ou multiple :" << lignes);
+        VERIFIER(simulation->isVisible() && simulation->text().contains("Simulation")
+                 && indisponible(lancer) && indisponible(arreter), "Simulation non préservée");
+    }
     qInfo() << "Contrôles de la fenêtre Antyx réussis";
     return EXIT_SUCCESS;
 }

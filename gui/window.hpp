@@ -3,6 +3,8 @@
 #include <QSysInfo>
 #include <QtWidgets>
 
+#include "diagnostic.hpp"
+
 class AntyxWindow : public QMainWindow {
 public:
     explicit AntyxWindow(QWidget* parent = nullptr) : QMainWindow(parent) {
@@ -20,14 +22,23 @@ public:
         updateStatusCounts();
     }
 
+protected:
+    void closeEvent(QCloseEvent* e) override {
+        diag_.stop();
+        QMainWindow::closeEvent(e);
+    }
+
 private:
     QTreeWidget* boxes_ = nullptr;
     QLineEdit* search_ = nullptr;
+    QTabWidget* tabs_ = nullptr;
     QPlainTextEdit* journal_ = nullptr;
     QLabel *detailTitle_ = nullptr, *detailProc_ = nullptr, *detailNet_ = nullptr;
     QLabel *detailDisplay_ = nullptr, *detailHome_ = nullptr, *countsLabel_ = nullptr;
     QAction *newBoxAct_ = nullptr, *deleteBoxAct_ = nullptr, *runAct_ = nullptr, *stopAct_ = nullptr;
+    QAction* isolationCheckAct_ = nullptr;
     QIcon cubeIcon_, winIcon_, clockIcon_, greenDot_, grayDot_;
+    LinuxIsolationDiagnostic diag_{this};
 
     template <typename Fn>
     static QIcon paintIcon(int size, Fn&& draw) {
@@ -113,6 +124,14 @@ private:
             QStringLiteral("Désactivé en mode Simulation : aucune exécution réelle."), false);
         stopAct_ = mkAct("stop", QStringLiteral("□ Arrêter"),
             QStringLiteral("Désactivé en mode Simulation : aucun arrêt de processus réel."), false);
+#if defined(Q_OS_LINUX)
+        const bool linuxDiagAvail = true;
+        const QString diagTip = QStringLiteral("Exécuter le diagnostic d'isolation Linux en arrière-plan.");
+#else
+        const bool linuxDiagAvail = false;
+        const QString diagTip = QStringLiteral("Disponible uniquement sous Linux.");
+#endif
+        isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
 
         menuBar()->addMenu(QStringLiteral("Fichier"))->addAction(QStringLiteral("Quitter"), this, &QWidget::close);
         auto* boxMenu = menuBar()->addMenu(QStringLiteral("Boîtes"));
@@ -122,11 +141,13 @@ private:
         auto* viewMenu = menuBar()->addMenu(QStringLiteral("Affichage"));
         viewMenu->addAction(QStringLiteral("Tout déplier"), this, [this] { boxes_->expandAll(); });
         viewMenu->addAction(QStringLiteral("Tout replier"), this, [this] { boxes_->collapseAll(); });
-        menuBar()->addMenu(QStringLiteral("Outils"))->addAction(
-            QStringLiteral("Effacer le journal"), this, [this] { journal_->clear(); });
+        auto* toolsMenu = menuBar()->addMenu(QStringLiteral("Outils"));
+        toolsMenu->addAction(isolationCheckAct_);
+        toolsMenu->addSeparator();
+        toolsMenu->addAction(QStringLiteral("Effacer le journal"), this, [this] { journal_->clear(); });
         menuBar()->addMenu(QStringLiteral("Aide"))->addAction(QStringLiteral("À propos d'Antyx"), this, [this] {
             QMessageBox::information(this, QStringLiteral("À propos d'Antyx"),
-                QStringLiteral("Antyx — Aperçu d'interface en mode Simulation.\nAucune exécution ni isolation système réelle."));
+                QStringLiteral("Antyx — Aperçu d'interface en mode Simulation pour les boîtes.\nLe diagnostic d'isolation Linux réel est limité à la sonde fixe intégrée."));
         });
 
         auto* tb = addToolBar(QStringLiteral("Actions"));
@@ -175,8 +196,8 @@ private:
             boxes_->setColumnWidth(c, c == 1 ? 95 : 140);
         }
 
-        auto* tabs = new QTabWidget(splitter);
-        auto* details = new QWidget(tabs);
+        tabs_ = new QTabWidget(splitter);
+        auto* details = new QWidget(tabs_);
         details->setObjectName(QStringLiteral("detailsPage"));
         auto* info = new QVBoxLayout(details);
         info->setContentsMargins(20, 12, 20, 12);
@@ -211,15 +232,15 @@ private:
         info->addLayout(grid);
         info->addStretch();
 
-        journal_ = new QPlainTextEdit(tabs);
+        journal_ = new QPlainTextEdit(tabs_);
         journal_->setObjectName(QStringLiteral("journal"));
         journal_->setReadOnly(true);
         journal_->appendPlainText(QStringLiteral("[Simulation] Interface Antyx initialisée (en mémoire uniquement)."));
 
-        tabs->addTab(details, QStringLiteral("Détails"));
-        tabs->addTab(journal_, QStringLiteral("Journal"));
+        tabs_->addTab(details, QStringLiteral("Détails"));
+        tabs_->addTab(journal_, QStringLiteral("Journal"));
         splitter->addWidget(boxes_);
-        splitter->addWidget(tabs);
+        splitter->addWidget(tabs_);
         splitter->setSizes({520, 145});
         setCentralWidget(splitter);
     }
@@ -277,6 +298,18 @@ private:
                 applyFilter(search_->text());
                 updateStatusCounts();
             }
+        });
+        connect(isolationCheckAct_, &QAction::triggered, this, [this] {
+            if (diag_.isRunning()) return;
+            isolationCheckAct_->setEnabled(false);
+            tabs_->setCurrentWidget(journal_);
+            journal_->appendPlainText(QStringLiteral("Vérification de l’isolation Linux en cours..."));
+            diag_.start([this](const QString& summary) {
+                journal_->appendPlainText(summary);
+#if defined(Q_OS_LINUX)
+                isolationCheckAct_->setEnabled(true);
+#endif
+            });
         });
     }
 
