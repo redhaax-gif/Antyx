@@ -6,7 +6,7 @@ Contrat :
     - TOKEN : 32 caracteres hexadecimaux minuscules
 
 Execute uniquement dans une meme boite bwrap :
-  - /usr/bin/Xvfb -nolisten tcp :97
+  - /opt/antyx/Xvfb -nolisten tcp :97 (monte ro depuis XVFB_SOURCE)
   - /usr/bin/xclock -title Antyx-<TOKEN>
   - /usr/bin/xwininfo -display :97 -name Antyx-<TOKEN>
 
@@ -34,7 +34,7 @@ EXIT_UNAVAILABLE = 69
 BWRAP_PATH = "/usr/bin/bwrap"
 PYTHON_PATH = "/usr/bin/python3"
 XVFB_SOURCE = "/usr/bin/Xvfb"
-XVFB_TARGET = "/usr/bin/Xvfb"
+XVFB_TARGET = "/opt/antyx/Xvfb"
 XCLOCK_PATH = "/usr/bin/xclock"
 XWININFO_PATH = "/usr/bin/xwininfo"
 
@@ -185,7 +185,7 @@ clean = True
 try:
     try:
         xvfb_proc = subprocess.Popen(
-            ["/usr/bin/Xvfb", "-nolisten", "tcp", ":97"],
+            ["/opt/antyx/Xvfb", "-nolisten", "tcp", ":97"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -265,17 +265,21 @@ try:
                             break
             time.sleep(0.1)
 finally:
-    for child in (xclock_proc, xvfb_proc):
+    child_stderr = {}
+    for name, child in (("xclock", xclock_proc), ("xvfb", xvfb_proc)):
         if child is None:
             continue
-        if child.poll() is None:
+        if child.poll() is not None:
+            clean = False
+        else:
             try:
                 child.terminate()
             except OSError:
-                pass
+                clean = False
             try:
                 child.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
+                clean = False
                 try:
                     child.kill()
                 except OSError:
@@ -283,22 +287,36 @@ finally:
                 try:
                     child.wait(timeout=2.0)
                 except subprocess.TimeoutExpired:
-                    clean = False
-        if child.poll() is None:
+                    pass
+        rc = child.poll()
+        if rc not in (0, -15):
             clean = False
         if child.stderr is not None:
+            if rc is not None:
+                try:
+                    raw_err = child.stderr.read(4096)
+                    if raw_err:
+                        child_stderr[name] = raw_err.decode("utf-8", errors="replace").strip()
+                except OSError:
+                    pass
             try:
                 child.stderr.close()
             except OSError:
                 pass
 
 if xvfb_unavailable:
-    sys.stderr.write("Xvfb ou xclock indisponible dans la boite.\n")
+    details = "; ".join(f"{k}_stderr={v}" for k, v in child_stderr.items() if v)
+    sys.stderr.write(
+        "Xvfb ou xclock indisponible dans la boite"
+        + (f" ({details})\n" if details else ".\n")
+    )
     raise SystemExit(69)
 
 if map_state != "IsViewable" or not clean:
+    details = "; ".join(f"{k}_stderr={v}" for k, v in child_stderr.items() if v)
     sys.stderr.write(
-        f"Verification GUI echouee (map_state={map_state!r}, clean={clean}).\n"
+        f"Verification GUI echouee (map_state={map_state!r}, clean={clean})"
+        + (f" ({details})\n" if details else ".\n")
     )
     raise SystemExit(1)
 
@@ -354,27 +372,7 @@ def _build_bwrap_command(
         "/usr",
     ]
 
-    if xvfb_source != XVFB_TARGET:
-        cmd.extend(["--tmpfs", "/usr/bin"])
-        py_real = os.path.realpath(PYTHON_PATH)
-        if py_real != PYTHON_PATH and py_real.startswith("/usr/bin/"):
-            cmd.extend(["--ro-bind", py_real, py_real])
-            cmd.extend(["--symlink", os.readlink(PYTHON_PATH), PYTHON_PATH])
-        else:
-            cmd.extend(["--ro-bind", py_real, PYTHON_PATH])
-        cmd.extend(["--ro-bind", XCLOCK_PATH, XCLOCK_PATH])
-        cmd.extend(["--ro-bind", XWININFO_PATH, XWININFO_PATH])
-        cmd.extend(["--ro-bind", xvfb_source, XVFB_TARGET])
-        if os.path.isfile("/usr/bin/xkbcomp"):
-            cmd.extend(["--ro-bind", "/usr/bin/xkbcomp", "/usr/bin/xkbcomp"])
-        if os.path.islink("/usr/bin/sh"):
-            sh_real = os.path.realpath("/usr/bin/sh")
-            if sh_real.startswith("/usr/bin/") and os.path.isfile(sh_real):
-                cmd.extend(["--ro-bind", sh_real, sh_real])
-                cmd.extend(["--symlink", os.readlink("/usr/bin/sh"), "/usr/bin/sh"])
-        elif os.path.isfile("/usr/bin/sh"):
-            cmd.extend(["--ro-bind", "/usr/bin/sh", "/usr/bin/sh"])
-        cmd.extend(["--remount-ro", "/usr/bin"])
+    cmd.extend(["--dir", "/opt/antyx", "--ro-bind", xvfb_source, XVFB_TARGET])
 
     for mount_path in ("/bin", "/lib", "/lib64"):
         if os.path.islink(mount_path):
@@ -382,7 +380,7 @@ def _build_bwrap_command(
         elif os.path.isdir(mount_path):
             cmd.extend(["--ro-bind", mount_path, mount_path])
 
-    for ro_etc in ("/etc/ld.so.cache", "/etc/fonts"):
+    for ro_etc in ("/etc/ld.so.cache", "/etc/fonts", "/etc/X11"):
         if os.path.exists(ro_etc):
             cmd.extend(["--ro-bind-try", ro_etc, ro_etc])
 
