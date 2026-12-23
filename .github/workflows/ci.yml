@@ -56,8 +56,12 @@ jobs:
           build\test_strict_refusal.exe build\antyx-diag.exe || exit /b 1
 
   isolation:
-    name: Isolation Linux (Bubblewrap)
-    runs-on: ubuntu-22.04
+    name: Isolation Linux (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +74,17 @@ jobs:
             sudo apt-get install -y --no-install-recommends bubblewrap
           fi
           /usr/bin/bwrap --version
+      - name: Charger le profil AppArmor Ubuntu dédié à Bubblewrap
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends apparmor-profiles
+          profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          if test -f /etc/apparmor.d/bwrap-userns-restrict; then
+            profile=/etc/apparmor.d/bwrap-userns-restrict
+          fi
+          test -f "$profile" || { echo "::error::Profil Bubblewrap absent"; exit 1; }
+          sudo apparmor_parser -r "$profile"
       - name: Vérifier les témoins et le cloisonnement Linux
         run: |
           if ! timeout 60s /usr/bin/python3 -I -B tests/test_isolation.py > "$RUNNER_TEMP/test.log" 2>&1; then
