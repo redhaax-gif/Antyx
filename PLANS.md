@@ -47,3 +47,9 @@ Principes non négociables :
 | `0`  | `ANTYX_EXIT_OK` | Affichage de l'aide (`--help`) ou de la version (`--version`). |
 | `64` | `ANTYX_EXIT_USAGE` | Arguments en ligne de commande invalides ou incomplets. |
 | `69` | `ANTYX_EXIT_PROTECTIONS_UNAVAILABLE` | Protections d'isolation indisponibles : refus strict, aucun lancement effectué. |
+
+## 4. Gouvernance Git, économie disque et CI
+
+- **Lots suivants** : utilisation de **branches courtes** et **validation obligatoire avant fusion**.
+- **Économie disque** : supprimer les dossiers et fichiers temporaires de compilation après vérification locale. Ne conserver aucun gros artefact dans le dépôt ni dans la CI.
+- **Priorité CI distante** : privilégier la CI distante séquentielle (Linux puis Windows) pour la validation multiplateforme complète et limiter la charge locale à des vérifications ciblées (un build ou test à la fois).

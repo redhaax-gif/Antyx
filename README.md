@@ -54,6 +54,11 @@ build\test_strict_refusal.exe build\antyx-diag.exe
 - `64` : erreur d'utilisation (argument inconnu ou manquant).
 - `69` : protections d'isolation indisponibles — refus strict, aucun lancement effectué.
 
+## Organisation Git et CI
+
+- Pour les lots suivants : branches courtes et validation avant fusion.
+- Priorité à la CI distante (Linux puis Windows, séquentielle, sans gros artefacts) et économie d'espace disque local (nettoyage des fichiers temporaires après vérification). Voir [PLANS.md](PLANS.md).
+
 ## Licence
 
 GNU General Public License v3.0 — voir le texte complet dans [LICENSE](LICENSE).
