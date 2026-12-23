@@ -54,3 +54,21 @@ jobs:
           cl /nologo /std:c++17 /W4 /WX /EHsc /O2 /Fe:build\antyx-diag.exe src\antyx_diag.cpp || exit /b 1
           cl /nologo /std:c++17 /W4 /WX /EHsc /O2 /Fe:build\test_strict_refusal.exe tests\test_strict_refusal.cpp || exit /b 1
           build\test_strict_refusal.exe build\antyx-diag.exe || exit /b 1
+
+  isolation:
+    name: Isolation Linux (Bubblewrap)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Préparer Bubblewrap sur la machine temporaire
+        run: |
+          if ! test -x /usr/bin/bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          /usr/bin/bwrap --version
+      - name: Vérifier les témoins et le cloisonnement Linux
+        run: timeout 60s /usr/bin/python3 -I -B tests/test_isolation.py

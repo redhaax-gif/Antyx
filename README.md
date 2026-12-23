@@ -62,3 +62,21 @@ build\test_strict_refusal.exe build\antyx-diag.exe
 ## Licence
 
 GNU General Public License v3.0 — voir le texte complet dans [LICENSE](LICENSE).
+## Test expérimental d’isolation Linux
+
+Sur un système équipé de Python 3, de Bubblewrap et autorisant les espaces
+de noms utilisateur non privilégiés, lancer depuis la racine du dépôt :
+
+```sh
+timeout 60s /usr/bin/python3 -I -B tests/test_isolation.py
+```
+
+Le test crée deux fichiers temporaires dans le dossier personnel et dans
+`/tmp`, une variable d’environnement, une entrée standard et un descripteur
+hérité. Il ouvre aussi deux services témoins sur `127.0.0.1` (TCP et UDP).
+Après vérification sur l’hôte, il contrôle ces sept canaux avec une sonde
+fixe dans Bubblewrap. Un envoi UDP accepté dans le réseau privé ne prouve
+pas sa livraison à l’hôte. Le test surveille aussi le récepteur côté hôte.
+
+Cette expérience est séparée du diagnostic C++. Elle ne permet pas de lancer
+une application réelle. Voir le [périmètre des tests](SECURITY.md).

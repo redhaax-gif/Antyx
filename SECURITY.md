@@ -1,0 +1,19 @@
+# Vérification de l’isolation
+
+Le projet est expérimental. Ne lui confiez aucun programme inconnu ou donnée sensible.
+Le diagnostic C++ refuse les lancements sur Linux et Windows. La sonde Linux est un test séparé.
+
+À chaque étape, le développeur fournit un changement limité et sa commande de test.
+Le vérificateur indépendant reproduit les tests sur la révision proposée, relève le système,
+les témoins et les limites, puis l’orchestrateur examine son rapport. Refaire la vérification
+après chaque correction. Une fuite, une sonde qui ne démarre pas, un témoin invalide ou
+un test requis absent bloquent la validation de la protection concernée.
+
+- Critique : lancement d’une cible malgré le refus, accès à un témoin protégé ou sortie réseau interdite.
+- Élevé : succès trompeur, perte d’une restriction ou contrôle obligatoire ignoré.
+- Autre anomalie : préciser l’impact observé et la reproduction.
+
+Utiliser des données fictives. Pour signaler une anomalie, indiquer la révision, le système,
+le résultat attendu et le résultat obtenu. Ne jamais publier de secrets ni de journaux personnels.
+
+Voir le [modèle de menace](docs/security/threat-model.md).
