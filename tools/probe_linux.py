@@ -20,6 +20,7 @@ Codes de sortie :
 import json
 import os
 import pwd
+import re
 import subprocess
 import sys
 
@@ -377,7 +378,7 @@ def main(argv: list[str]) -> int:
         payload.get("token") != token
         or payload.get("inside") is not True
         or not isinstance(netns_val, str)
-        or not netns_val.startswith("net:[")
+        or re.fullmatch(r"net:\[[1-9][0-9]*\]", netns_val) is None
         or netns_val == host_ns["net"]
     ):
         sys.stderr.write("Execution interne ou isolation des namespaces non attestee.\n")

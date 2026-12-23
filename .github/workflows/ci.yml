@@ -71,4 +71,11 @@ jobs:
           fi
           /usr/bin/bwrap --version
       - name: Vérifier les témoins et le cloisonnement Linux
-        run: timeout 60s /usr/bin/python3 -I -B tests/test_isolation.py
+        run: |
+          if ! timeout 60s /usr/bin/python3 -I -B tests/test_isolation.py > "$RUNNER_TEMP/test.log" 2>&1; then
+            cat "$RUNNER_TEMP/test.log"
+            reason=$(grep -E 'Error:|Failure:|Exception:' "$RUNNER_TEMP/test.log" | tail -1 | cut -c1-500 || true)
+            echo "::error::Isolation Linux — ${reason:-test interrompu}"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/test.log"
