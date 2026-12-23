@@ -1,0 +1,49 @@
+# Plan directeur — Antyx
+
+## 1. Vision et principes
+
+**Antyx** est un projet libre, ouvert et gratuit d'isolation d'applications, publié sous licence **GNU GPL v3.0** (`LICENSE`).
+
+Principes non négociables :
+
+1. **Refus strict (*fail-closed*)** : tant que les protections d'isolation requises sur la plateforme ne sont pas disponibles et vérifiées, Antyx refuse tout lancement de programme cible avec un code de sortie précis non nul et un message explicite. Aucun lancement dégradé ou non isolé n'est autorisé.
+2. **Transparence et usage exclusivement défensif** : aucune fonctionnalité d'évasion, de contournement de mécanismes de sécurité ou de *spoofing* (usurpation d'empreinte matérielle/logicielle, contournement d'anti-triche, de DRM ou de contrôles d'accès).
+3. **Séparation claire des architectures par plateforme** :
+   - **Windows** : évolution basée sur un **fork de Sandboxie**, dont l'historique Git amont est prévu pour être importé séparément côté distant (hors de ce premier lot).
+   - **Linux** : moteur d'**isolation Linux distinct** et natif (namespaces, seccomp, Landlock, cgroups), sans tentative d'émuler l'architecture noyau Windows de Sandboxie.
+4. **Évolution technologique prévue** :
+   - **C++17** portable pour les bases système, le diagnostic initial et l'interopérabilité bas niveau (`g++` sur Linux Mint, `MSVC` sur Windows).
+   - **Rust** prévu pour les futurs composants critiques en sécurité mémoire (moteur de politiques, validation, orchestration).
+   - **Qt6** prévu pour la future interface graphique multiplateforme.
+
+## 2. Feuille de route par lots
+
+### Lot 1 — Fondations, diagnostic et refus strict (lot actuel)
+- Documentation initiale en français (`PLANS.md`, `README.md`), licence exacte `GPL-3` (`LICENSE`) et `.gitignore`.
+- Petit CLI diagnostic C++17 portable (`src/antyx_diag.cpp`) compilable avec `g++` (Linux Mint) et `MSVC` (`cl`, Windows) sans dépendance externe.
+- Détection de la plateforme, rapport d'état des protections (actuellement indisponibles) et **refus strict** de tout lancement (`code 69`, aucun appel de création de processus).
+- Test automatisé du refus strict (`tests/test_strict_refusal.cpp`) compilable en C++17 portable sur Linux et Windows, vérifiant le code de sortie exact, les messages attendus et l'absence totale d'exécution de la cible.
+- Workflow GitHub Actions (`.github/workflows/ci.yml`) exécutant Linux puis Windows de manière **séquentielle** (`needs`), sans téléversement de gros artefacts.
+
+### Lot 2 — Import du fork Sandboxie Windows
+- Import séparé côté distant de l'historique Git du fork Sandboxie Windows dans une structure dédiée.
+- Documentation de la frontière entre le code hérité Windows et le socle commun Antyx.
+
+### Lot 3 — Isolation Linux distincte
+- Spécification des garanties d'isolation Linux (espaces de noms utilisateur/montage/PID/réseau, Landlock, filtres seccomp, nettoyage de l'environnement).
+- Prototype validé par des tests de refus strict en cas de fonctionnalité noyau absente ou bloquée.
+
+### Lot 4 — Intégration Rust et interface Qt6
+- Introduction des modules Rust (parsing de profils, politiques d'isolation, vérifications).
+- Création de l'interface graphique Qt6 pilotant le moteur de diagnostic et d'isolation.
+
+### Lot 5 — Durcissement et distribution
+- Audits de sécurité, tests de régression multiplateformes et paquets gratuits pour Linux Mint et Windows.
+
+## 3. Convention des codes de sortie (CLI diagnostic)
+
+| Code | Constante | Signification |
+| ---- | --------- | ------------- |
+| `0`  | `ANTYX_EXIT_OK` | Affichage de l'aide (`--help`) ou de la version (`--version`). |
+| `64` | `ANTYX_EXIT_USAGE` | Arguments en ligne de commande invalides ou incomplets. |
+| `69` | `ANTYX_EXIT_PROTECTIONS_UNAVAILABLE` | Protections d'isolation indisponibles : refus strict, aucun lancement effectué. |

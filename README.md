@@ -1,0 +1,59 @@
+# Antyx
+
+**Antyx** est un projet libre, ouvert et gratuit d'isolation d'applications, distribué sous licence **GNU GPL v3.0** (voir [LICENSE](LICENSE)).
+
+## Objectifs et périmètre
+
+- **Refus strict (*fail-closed*)** : si les protections d'isolation attendues ne sont pas disponibles sur le système, Antyx refuse tout lancement de programme cible avec un code de sortie précis (`69`) et un diagnostic explicite. Aucun lancement non isolé n'est effectué.
+- **Usage strictement défensif** : Antyx n'inclut **aucune fonction d'évasion ni de *spoofing*** (pas de contournement de sécurité, pas d'usurpation d'identité matérielle ou logicielle).
+- **Architectures distinctes par plateforme** :
+  - **Windows** : basé sur un fork de Sandboxie dont l'historique amont sera importé séparément côté distant.
+  - **Linux** : moteur d'isolation Linux natif et distinct (indépendant de Sandboxie Windows).
+- **Évolutions prévues** : interface graphique en **Qt6** et futurs composants sûrs en mémoire en **Rust** (voir [PLANS.md](PLANS.md)).
+
+## État actuel (Lot 1 — Diagnostic)
+
+Ce premier lot fournit :
+
+- `src/antyx_diag.cpp` : CLI de diagnostic C++17 portable (`g++` sur Linux Mint, `MSVC` sur Windows) qui identifie la plateforme, signale l'indisponibilité des protections d'isolation et applique le refus strict sans jamais lancer de processus cible.
+- `tests/test_strict_refusal.cpp` : test automatisé portable vérifiant le code de sortie `69`, les messages de diagnostic/refus et l'absence de lancement d'une cible.
+- `.github/workflows/ci.yml` : intégration continue séquentielle Linux puis Windows sans gros artefacts.
+
+## Compilation et test
+
+### Linux (Linux Mint / Ubuntu avec `g++`)
+
+```bash
+mkdir -p build
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 src/antyx_diag.cpp -o build/antyx-diag
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 tests/test_strict_refusal.cpp -o build/test_strict_refusal
+./build/test_strict_refusal ./build/antyx-diag
+```
+
+### Windows (MSVC `cl` dans un Developer Command Prompt)
+
+```bat
+mkdir build
+cl /std:c++17 /W4 /WX /EHsc /O2 /Fe:build\antyx-diag.exe src\antyx_diag.cpp
+cl /std:c++17 /W4 /WX /EHsc /O2 /Fe:build\test_strict_refusal.exe tests\test_strict_refusal.cpp
+build\test_strict_refusal.exe build\antyx-diag.exe
+```
+
+## Utilisation du CLI diagnostic
+
+```bash
+./build/antyx-diag              # Affiche la plateforme, les protections indisponibles et quitte avec le code 69
+./build/antyx-diag --run cible  # Refus strict : n'exécute rien, affiche le motif et quitte avec le code 69
+./build/antyx-diag --help       # Aide et table des codes de sortie (code 0)
+./build/antyx-diag --version    # Version du CLI diagnostic (code 0)
+```
+
+### Codes de sortie
+
+- `0` : aide (`--help`) ou version (`--version`).
+- `64` : erreur d'utilisation (argument inconnu ou manquant).
+- `69` : protections d'isolation indisponibles — refus strict, aucun lancement effectué.
+
+## Licence
+
+GNU General Public License v3.0 — voir le texte complet dans [LICENSE](LICENSE).

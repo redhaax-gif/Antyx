@@ -1,0 +1,56 @@
+name: CI Antyx (Linux puis Windows)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (g++)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compiler le CLI diagnostic
+        run: |
+          mkdir -p build
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 src/antyx_diag.cpp -o build/antyx-diag
+
+      - name: Compiler le test de refus strict
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 tests/test_strict_refusal.cpp -o build/test_strict_refusal
+
+      - name: Executer le test de refus strict
+        run: |
+          ./build/test_strict_refusal ./build/antyx-diag
+
+  windows:
+    name: Windows (MSVC)
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compiler et tester le refus strict (MSVC)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          if not defined VSINSTALL (
+            echo MSVC introuvable via vswhere.
+            exit /b 1
+          )
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          if not exist build mkdir build
+          cl /nologo /std:c++17 /W4 /WX /EHsc /O2 /Fe:build\antyx-diag.exe src\antyx_diag.cpp || exit /b 1
+          cl /nologo /std:c++17 /W4 /WX /EHsc /O2 /Fe:build\test_strict_refusal.exe tests\test_strict_refusal.cpp || exit /b 1
+          build\test_strict_refusal.exe build\antyx-diag.exe || exit /b 1
