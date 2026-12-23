@@ -5,6 +5,9 @@
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
+#include <QFrame>
+#include <QIcon>
 #include <QImage>
 #include <QInputDialog>
 #include <QLabel>
@@ -132,6 +135,19 @@ int main(int argc, char **argv)
     auto *supprimer = fenetre.findChild<QAction *>("deleteBox");
 
     VERIFIER(arbre && recherche && titre && journal, "Composant principal absent");
+    auto *details = fenetre.findChild<QWidget *>("detailsPage");
+    VERIFIER(details && details->isAncestorOf(titre), "Titre absent de la page Détails");
+    const int gauche = titre->mapTo(details, QPoint(0, 0)).x();
+    VERIFIER(gauche >= 0 && gauche <= 32 && titre->alignment().testFlag(Qt::AlignLeft),
+             "Titre de Détails non aligné à gauche ou marge supérieure à 32 px");
+    VERIFIER(!QFile::exists(":/bronze.png"), "Médaille encore présente dans les ressources");
+    for (auto *label : details->findChildren<QLabel *>())
+        VERIFIER(label->pixmap().isNull(), "Image résiduelle dans Détails");
+    for (auto *cadre : details->findChildren<QFrame *>())
+        VERIFIER(cadre->frameShape() != QFrame::VLine && cadre->frameShape() != QFrame::HLine,
+                 "Séparateur résiduel dans Détails");
+    VERIFIER(!QPixmap(":/shield.png").isNull() && !fenetre.windowIcon().pixmap(32, 32).isNull(),
+             "Bouclier ou icône de fenêtre absent");
     VERIFIER(simulation && simulation->isVisible()
              && simulation->text().contains("Simulation"), "Mention Simulation absente");
     VERIFIER(indisponible(lancer) && indisponible(arreter),

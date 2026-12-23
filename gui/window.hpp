@@ -177,46 +177,39 @@ private:
 
         auto* tabs = new QTabWidget(splitter);
         auto* details = new QWidget(tabs);
-        auto* row = new QHBoxLayout(details);
-        row->setContentsMargins(24, 18, 24, 18);
-        row->setSpacing(24);
-
-        auto* emblem = new QLabel(details);
-        emblem->setFixedSize(144, 144);
-        emblem->setAlignment(Qt::AlignCenter);
-        if (QPixmap px(QStringLiteral(":/bronze.png")); !px.isNull())
-            emblem->setPixmap(px.scaled(136, 136, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        row->addWidget(emblem, 0, Qt::AlignVCenter);
-
-        auto* sep = new QFrame(details);
-        sep->setFrameShape(QFrame::VLine);
-        sep->setStyleSheet(QStringLiteral("color: #26383d;"));
-        row->addWidget(sep);
-
-        auto* info = new QVBoxLayout();
+        details->setObjectName(QStringLiteral("detailsPage"));
+        auto* info = new QVBoxLayout(details);
+        info->setContentsMargins(20, 12, 20, 12);
         info->setSpacing(10);
+
         detailTitle_ = new QLabel(details);
         detailTitle_->setObjectName(QStringLiteral("detailTitle"));
         detailTitle_->setTextFormat(Qt::PlainText);
+        detailTitle_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         detailTitle_->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 600; color: #ece6d8;"));
         info->addWidget(detailTitle_);
 
-        auto* form = new QFormLayout();
-        form->setHorizontalSpacing(42);
-        form->setVerticalSpacing(6);
-        auto addRow = [details, form](const QString& k) {
-            auto* v = new QLabel(QStringLiteral("—"), details);
-            v->setTextFormat(Qt::PlainText);
-            form->addRow(k, v);
-            return v;
+        auto* grid = new QGridLayout();
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(24);
+        grid->setVerticalSpacing(6);
+        auto addPair = [details, grid](int r, int c, const QString& k) {
+            auto* kl = new QLabel(k, details);
+            kl->setStyleSheet(QStringLiteral("color: #9fb0b4;"));
+            auto* vl = new QLabel(QStringLiteral("—"), details);
+            vl->setTextFormat(Qt::PlainText);
+            grid->addWidget(kl, r, c);
+            grid->addWidget(vl, r, c + 1);
+            return vl;
         };
-        detailProc_ = addRow(QStringLiteral("Processus"));
-        detailNet_ = addRow(QStringLiteral("Réseau"));
-        detailDisplay_ = addRow(QStringLiteral("Affichage"));
-        detailHome_ = addRow(QStringLiteral("Dossier personnel"));
-        info->addLayout(form);
+        detailProc_ = addPair(0, 0, QStringLiteral("Processus"));
+        detailNet_ = addPair(1, 0, QStringLiteral("Réseau"));
+        detailDisplay_ = addPair(0, 2, QStringLiteral("Affichage"));
+        detailHome_ = addPair(1, 2, QStringLiteral("Dossier personnel"));
+        grid->setColumnMinimumWidth(1, 180);
+        grid->setColumnStretch(4, 1);
+        info->addLayout(grid);
         info->addStretch();
-        row->addLayout(info, 1);
 
         journal_ = new QPlainTextEdit(tabs);
         journal_->setObjectName(QStringLiteral("journal"));
@@ -227,7 +220,7 @@ private:
         tabs->addTab(journal_, QStringLiteral("Journal"));
         splitter->addWidget(boxes_);
         splitter->addWidget(tabs);
-        splitter->setSizes({440, 220});
+        splitter->setSizes({520, 145});
         setCentralWidget(splitter);
     }
 
