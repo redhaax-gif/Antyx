@@ -1,25 +1,39 @@
-# Antyx
+<p align="center"><img src="assets/bronze.png" width="136" alt="Bouclier d’Achille, emblème d’Antyx"></p>
+<h1 align="center">Antyx</h1>
 
 **Antyx** est un projet libre, ouvert et gratuit d'isolation d'applications, distribué sous licence **GNU GPL v3.0** (voir [LICENSE](LICENSE)).
 
-## Objectifs et périmètre
+## Interface Qt 6 · aperçu interactif
 
-- **Refus strict (*fail-closed*)** : si les protections d'isolation attendues ne sont pas disponibles sur le système, Antyx refuse tout lancement de programme cible avec un code de sortie précis (`69`) et un diagnostic explicite. Aucun lancement non isolé n'est effectué.
-- **Usage strictement défensif** : Antyx n'inclut **aucune fonction d'évasion ni de *spoofing*** (pas de contournement de sécurité, pas d'usurpation d'identité matérielle ou logicielle).
-- **Architectures distinctes par plateforme** :
-  - **Windows** : basé sur un fork de Sandboxie dont l'historique amont sera importé séparément côté distant.
-  - **Linux** : moteur d'isolation Linux natif et distinct (indépendant de Sandboxie Windows).
-- **Évolutions prévues** : interface graphique en **Qt6** et futurs composants sûrs en mémoire en **Rust** (voir [PLANS.md](PLANS.md)).
+**Simulation uniquement.** Explorez les processus fictifs, filtrez l’arborescence et créez ou
+supprimez des boîtes en mémoire. Les changements disparaissent à la fermeture.
+Les commandes d’exécution et d’arrêt sont désactivées. Cette fenêtre ne protège pas
+les applications de votre ordinateur.
 
-## État actuel (Lot 1 — Diagnostic)
+![Fenêtre de démonstration Antyx sous Linux Mint](docs/interface.png)
 
-Ce premier lot fournit :
+### Compiler l’interface
+
+Utilisez CMake 3.16+, un compilateur C++17 et Qt 6.2+ Widgets. Sur Windows,
+exécutez ces commandes dans un terminal de développement configuré pour Qt et MSVC.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Démarrez `./build/antyx` sous Linux ou `build\Release\antyx.exe` avec Visual Studio.
+Le moteur Windows fondé sur Sandboxie et les composants Rust sont prévus.
+Les sondes Linux ci-dessous fonctionnent indépendamment de la fenêtre.
+
+## Diagnostic en ligne de commande
 
 - `src/antyx_diag.cpp` : CLI de diagnostic C++17 portable (`g++` sur Linux Mint, `MSVC` sur Windows) qui identifie la plateforme, signale l'indisponibilité des protections d'isolation et applique le refus strict sans jamais lancer de processus cible.
 - `tests/test_strict_refusal.cpp` : test automatisé portable vérifiant le code de sortie `69`, les messages de diagnostic/refus et l'absence de lancement d'une cible.
-- `.github/workflows/ci.yml` : intégration continue séquentielle Linux puis Windows sans gros artefacts.
+- `.github/workflows/ci.yml` : tests de compilation, d’interface et d’isolation sur les plateformes prises en charge.
 
-## Compilation et test
+## Compiler et tester le diagnostic
 
 ### Linux (Linux Mint / Ubuntu avec `g++`)
 

@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/">
+    <file>shield.png</file>
+    <file>bronze.png</file>
+  </qresource>
+</RCC>
