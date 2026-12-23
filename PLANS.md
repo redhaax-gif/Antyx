@@ -14,11 +14,11 @@ Principes non négociables :
 4. **Évolution technologique prévue** :
    - **C++17** portable pour les bases système, le diagnostic initial et l'interopérabilité bas niveau (`g++` sur Linux Mint, `MSVC` sur Windows).
    - **Rust** prévu pour les futurs composants critiques en sécurité mémoire (moteur de politiques, validation, orchestration).
-   - **Qt6** prévu pour la future interface graphique multiplateforme.
+   - **Qt 6 Widgets** pour l’aperçu interactif multiplateforme.
 
 ## 2. Feuille de route par lots
 
-### Lot 1 — Fondations, diagnostic et refus strict (lot actuel)
+### Lot 1 — Fondations, diagnostic et refus strict
 - Documentation initiale en français (`PLANS.md`, `README.md`), licence exacte `GPL-3` (`LICENSE`) et `.gitignore`.
 - Petit CLI diagnostic C++17 portable (`src/antyx_diag.cpp`) compilable avec `g++` (Linux Mint) et `MSVC` (`cl`, Windows) sans dépendance externe.
 - Détection de la plateforme, rapport d'état des protections (actuellement indisponibles) et **refus strict** de tout lancement (`code 69`, aucun appel de création de processus).
@@ -35,7 +35,7 @@ Principes non négociables :
 
 ### Lot 4 — Intégration Rust et interface Qt6
 - Introduction des modules Rust (parsing de profils, politiques d'isolation, vérifications).
-- Création de l'interface graphique Qt6 pilotant le moteur de diagnostic et d'isolation.
+- Aperçu Qt en simulation disponible. Le raccordement au moteur reste à réaliser. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
 
 ### Lot 5 — Durcissement et distribution
 - Audits de sécurité, tests de régression multiplateformes et paquets gratuits pour Linux Mint et Windows.

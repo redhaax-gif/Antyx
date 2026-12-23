@@ -1,27 +1,7 @@
 #pragma once
 
-#include <QAction>
-#include <QFormLayout>
-#include <QFrame>
-#include <QHBoxLayout>
-#include <QHeaderView>
-#include <QIcon>
-#include <QInputDialog>
-#include <QLabel>
-#include <QLineEdit>
-#include <QMainWindow>
-#include <QMenu>
-#include <QMenuBar>
-#include <QMessageBox>
-#include <QPixmap>
-#include <QPlainTextEdit>
-#include <QSplitter>
-#include <QStatusBar>
 #include <QSysInfo>
-#include <QTabWidget>
-#include <QToolBar>
-#include <QTreeWidget>
-#include <QVBoxLayout>
+#include <QtWidgets>
 
 class AntyxWindow : public QMainWindow {
 public:
@@ -30,6 +10,7 @@ public:
         setWindowIcon(QIcon(QStringLiteral(":/shield.png")));
         resize(1100, 740);
         setMinimumSize(780, 520);
+        buildIcons();
         applyStyle();
         setupChrome();
         setupCentralUi();
@@ -46,10 +27,52 @@ private:
     QLabel *detailTitle_ = nullptr, *detailProc_ = nullptr, *detailNet_ = nullptr;
     QLabel *detailDisplay_ = nullptr, *detailHome_ = nullptr, *countsLabel_ = nullptr;
     QAction *newBoxAct_ = nullptr, *deleteBoxAct_ = nullptr, *runAct_ = nullptr, *stopAct_ = nullptr;
+    QIcon cubeIcon_, winIcon_, clockIcon_, greenDot_, grayDot_;
+
+    template <typename Fn>
+    static QIcon paintIcon(int size, Fn&& draw) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        draw(p);
+        return QIcon(pm);
+    }
+
+    void buildIcons() {
+        cubeIcon_ = paintIcon(20, [](QPainter& p) {
+            p.setPen(QPen(QColor(QStringLiteral("#efb16b")), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPolygonF hex({{10, 2.5}, {17, 6.2}, {17, 13.8}, {10, 17.5}, {3, 13.8}, {3, 6.2}});
+            p.drawPolygon(hex);
+            p.drawLine(QPointF(3, 6.2), QPointF(10, 10));
+            p.drawLine(QPointF(17, 6.2), QPointF(10, 10));
+            p.drawLine(QPointF(10, 10), QPointF(10, 17.5));
+        });
+        winIcon_ = paintIcon(20, [](QPainter& p) {
+            p.setPen(QPen(QColor(QStringLiteral("#efb16b")), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawRoundedRect(QRectF(3, 4, 14, 12), 2.0, 2.0);
+            p.drawLine(QPointF(3, 7.5), QPointF(17, 7.5));
+        });
+        clockIcon_ = paintIcon(20, [](QPainter& p) {
+            p.setPen(QPen(QColor(QStringLiteral("#efb16b")), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawEllipse(QRectF(3.2, 3.2, 13.6, 13.6));
+            p.drawLine(QPointF(10, 10), QPointF(10, 6.2));
+            p.drawLine(QPointF(10, 10), QPointF(13.2, 11.4));
+        });
+        auto makeDot = [](const char* colorHex) {
+            return paintIcon(16, [colorHex](QPainter& p) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(QString::fromLatin1(colorHex)));
+                p.drawEllipse(QRectF(3.5, 3.5, 9.0, 9.0));
+            });
+        };
+        greenDot_ = makeDot("#78d66b");
+        grayDot_ = makeDot("#9b988e");
+    }
 
     void applyStyle() {
         setStyleSheet(QStringLiteral(
-            "QMainWindow, QWidget { background: #131e21; color: #ece6d8; font-size: 13px; }"
+            "QMainWindow, QWidget { background: #131e21; color: #ece6d8; font-size: 14px; }"
             "QMenuBar, QStatusBar { background: #10191c; color: #b7c2c4; }"
             "QMenuBar { border-bottom: 1px solid #223338; padding: 2px 6px; color: #ece6d8; }"
             "QMenuBar::item { padding: 4px 10px; background: transparent; }"
@@ -57,20 +80,21 @@ private:
             "QMenu { background: #162327; border: 1px solid #293d42; } QMenu::item { padding: 5px 22px; }"
             "QMenu::item:disabled, QToolButton:disabled { color: #6e7f83; }"
             "QToolBar { background: #152125; border-bottom: 1px solid #223338; spacing: 6px; padding: 4px 8px; }"
-            "QToolButton { background: transparent; color: #ece6d8; border: 1px solid transparent; padding: 4px 9px; }"
+            "QToolButton { background: transparent; color: #ece6d8; border: 1px solid transparent; padding: 4px 10px; }"
             "QToolButton:hover { background: #1c2d31; border-color: #2c4349; }"
             "QLineEdit { background: #10191c; color: #ece6d8; border: 1px solid #2c4147; padding: 4px 8px; }"
             "QLineEdit:focus { border-color: #efb16b; }"
             "QTreeWidget { background: #131e21; border: none; outline: 0; }"
-            "QTreeWidget::item { padding: 5px 6px; border-bottom: 1px solid #1b2a2e; }"
+            "QTreeWidget::item { height: 34px; padding: 0px 6px; border-bottom: 1px solid #1b2a2e; }"
             "QHeaderView::section { background: #162327; color: #c8c2b4; border: none; border-bottom: 1px solid #26383d; border-right: 1px solid #1d2d31; padding: 6px 8px; font-weight: 600; }"
             "QTabWidget::pane { border: none; border-top: 1px solid #223338; background: #131e21; }"
             "QTabBar::tab { background: transparent; color: #9fb0b4; padding: 7px 16px; border-bottom: 2px solid transparent; }"
             "QTabBar::tab:selected { color: #ece6d8; border-bottom: 2px solid #efb16b; font-weight: 600; }"
             "QTabBar::tab:hover { color: #ece6d8; }"
-            "QPlainTextEdit { background: #10191c; color: #d8d2c4; border: none; padding: 8px; font-family: monospace; font-size: 12px; }"
+            "QPlainTextEdit { background: #10191c; color: #d8d2c4; border: none; padding: 8px; font-family: monospace; font-size: 13px; }"
             "QSplitter::handle { background: #223338; height: 2px; }"
-            "QStatusBar { border-top: 1px solid #223338; } QStatusBar::item { border: none; }"));
+            "QStatusBar { border-top: 1px solid #223338; } QStatusBar::item { border: none; }"
+            "QStatusBar QLabel { background: transparent; }"));
     }
 
     void setupChrome() {
@@ -113,6 +137,7 @@ private:
         tb->addAction(deleteBoxAct_);
         auto* spacer = new QWidget(tb);
         spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        spacer->setStyleSheet(QStringLiteral("background: transparent;"));
         tb->addWidget(spacer);
         search_ = new QLineEdit(tb);
         search_->setObjectName(QStringLiteral("search"));
@@ -141,12 +166,13 @@ private:
         boxes_->setHeaderLabels({QStringLiteral("Boîte / Processus"), QStringLiteral("PID"),
             QStringLiteral("État"), QStringLiteral("Réseau"), QStringLiteral("Mémoire")});
         boxes_->setUniformRowHeights(true);
+        boxes_->setIconSize(QSize(18, 18));
         boxes_->setSelectionMode(QAbstractItemView::SingleSelection);
         boxes_->header()->setStretchLastSection(false);
         boxes_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         for (int c = 1; c < 5; ++c) {
             boxes_->header()->setSectionResizeMode(c, QHeaderView::Interactive);
-            boxes_->setColumnWidth(c, c == 1 ? 95 : 135);
+            boxes_->setColumnWidth(c, c == 1 ? 95 : 140);
         }
 
         auto* tabs = new QTabWidget(splitter);
@@ -172,7 +198,7 @@ private:
         detailTitle_ = new QLabel(details);
         detailTitle_->setObjectName(QStringLiteral("detailTitle"));
         detailTitle_->setTextFormat(Qt::PlainText);
-        detailTitle_->setStyleSheet(QStringLiteral("font-size: 17px; font-weight: 600; color: #ece6d8;"));
+        detailTitle_->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 600; color: #ece6d8;"));
         info->addWidget(detailTitle_);
 
         auto* form = new QFormLayout();
@@ -207,7 +233,8 @@ private:
 
     QTreeWidgetItem* addBoxItem(const QString& name, const QString& state, const QString& net) {
         auto* item = new QTreeWidgetItem(boxes_, {name, QStringLiteral("—"), state, net, QStringLiteral("—")});
-        item->setIcon(0, QIcon(QStringLiteral(":/shield.png")));
+        item->setIcon(0, cubeIcon_);
+        item->setIcon(2, state == QStringLiteral("En cours") ? greenDot_ : grayDot_);
         auto f = item->font(0);
         f.setBold(true);
         item->setFont(0, f);
@@ -215,9 +242,11 @@ private:
     }
 
     void populateAndConnect() {
-        auto addP = [](QTreeWidgetItem* b, const char* n, const char* p, const char* s, const char* net, const char* m) {
-            new QTreeWidgetItem(b, {QString::fromUtf8(n), QString::fromUtf8(p), QString::fromUtf8(s),
-                                    QString::fromUtf8(net), QString::fromUtf8(m)});
+        auto addP = [this](QTreeWidgetItem* b, const char* n, const char* p, const char* s, const char* net, const char* m, bool clock = false) {
+            auto* it = new QTreeWidgetItem(b, {QString::fromUtf8(n), QString::fromUtf8(p), QString::fromUtf8(s),
+                                               QString::fromUtf8(net), QString::fromUtf8(m)});
+            it->setIcon(0, clock ? clockIcon_ : winIcon_);
+            it->setIcon(2, QString::fromUtf8(s) == QStringLiteral("En cours") ? greenDot_ : grayDot_);
         };
         auto* nav = addBoxItem(QStringLiteral("Navigation"), QStringLiteral("En cours"), QStringLiteral("—"));
         addP(nav, "firefox", "16472", "En cours", "443, 80", "352,7 Mio");
@@ -225,7 +254,7 @@ private:
         addP(nav, "Web Content", "16637", "En cours", "443", "198,1 Mio");
         nav->setExpanded(true);
         auto* lab = addBoxItem(QStringLiteral("Laboratoire"), QStringLiteral("En cours"), QStringLiteral("Coupé"));
-        addP(lab, "xclock", "17120", "En cours", "Hors ligne", "3,4 Mio");
+        addP(lab, "xclock", "17120", "En cours", "Hors ligne", "3,4 Mio", true);
         addP(lab, "Xvfb", "17121", "En cours", "Hors ligne", "14,8 Mio");
         lab->setExpanded(true);
         addBoxItem(QStringLiteral("Travail"), QStringLiteral("Hors ligne"), QStringLiteral("—"));
