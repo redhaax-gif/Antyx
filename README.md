@@ -80,3 +80,25 @@ pas sa livraison à l’hôte. Le test surveille aussi le récepteur côté hôt
 
 Cette expérience est séparée du diagnostic C++. Elle ne permet pas de lancer
 une application réelle. Voir le [périmètre des tests](SECURITY.md).
+
+### Compatibilité Ubuntu
+
+La CI teste Ubuntu 22.04 et 24.04. Sur le runner 24.04, elle charge le profil
+AppArmor `bwrap-userns-restrict` du paquet Ubuntu `apparmor-profiles` pour la
+durée de vie de la machine éphémère. Le test ne modifie aucun paramètre global
+du noyau. Si Bubblewrap ne peut pas établir le réseau privé, la sonde refuse
+de poursuivre (code 69). La présence du profil sur une machine donnée reste à vérifier.
+
+### Essai graphique hors écran
+
+Prérequis supplémentaires pour les machines de test Ubuntu : `xvfb`, `x11-apps`,
+`x11-utils` et `x11-xkb-utils`. Exécuter depuis la racine du dépôt :
+
+```sh
+timeout 60s /usr/bin/python3 -I -B tests/test_gui.py
+```
+
+Le test utilise une horloge fixe sur un affichage virtuel privé. Aucune fenêtre
+ne doit apparaître sur le bureau de l’utilisateur. Le test vérifie l’état
+de la fenêtre, la séparation du réseau et des témoins locaux, puis l’arrêt
+des processus. Un serveur X absent doit provoquer un refus explicite.

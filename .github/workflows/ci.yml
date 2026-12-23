@@ -69,15 +69,12 @@ jobs:
           persist-credentials: false
       - name: Préparer Bubblewrap sur la machine temporaire
         run: |
-          if ! test -x /usr/bin/bwrap; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends bubblewrap
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap xvfb x11-apps x11-utils x11-xkb-utils
           /usr/bin/bwrap --version
       - name: Charger le profil AppArmor Ubuntu dédié à Bubblewrap
         if: matrix.os == 'ubuntu-24.04'
         run: |
-          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends apparmor-profiles
           profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
           if test -f /etc/apparmor.d/bwrap-userns-restrict; then
@@ -94,3 +91,12 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/test.log"
+      - name: Vérifier la fenêtre sur un écran virtuel privé
+        run: |
+          if ! timeout 60s /usr/bin/python3 -I -B tests/test_gui.py > "$RUNNER_TEMP/gui.log" 2>&1; then
+            cat "$RUNNER_TEMP/gui.log"
+            reason=$(grep -E 'Error:|Failure:|Exception:' "$RUNNER_TEMP/gui.log" | tail -1 | cut -c1-700 || true)
+            echo "::error::Interface isolée — ${reason:-test interrompu}"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/gui.log"

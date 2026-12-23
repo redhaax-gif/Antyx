@@ -23,3 +23,13 @@ et dont les témoins externes fonctionnent peut fournir une preuve d’isolation
 Les tests locaux ne qualifient ni les requêtes DNS réelles, ni IPv6, ni un VPN, ni
 l’interface graphique, ni les canaux auxiliaires, ni une application hostile.
 Aucun moteur Windows n’est validé par ces essais.
+
+## Essai graphique
+
+L’horloge X11 et le serveur Xvfb partagent une boîte. Ils sont considérés comme
+fiables pour cet essai. La frontière testée sépare cette boîte de l’hôte,
+pas les clients X11 entre eux. Le test emploie une autorisation fictive et
+une socket Unix témoin. Il ne lit pas le cookie du bureau réel.
+L’état IsViewable établit que la fenêtre est affichable sur le serveur virtuel.
+Il ne vérifie ni les pixels rendus ni la sûreté d’une future intégration au
+bureau réel. Aucun accès au presse-papiers, au GPU ou à Wayland n’est requis.
