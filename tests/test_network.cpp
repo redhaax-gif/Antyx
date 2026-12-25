@@ -1,4 +1,4 @@
-#include "../gui/offline_box.hpp"
+#include "offline_box.hpp"
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QProcessEnvironment>

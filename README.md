@@ -3,22 +3,26 @@
 
 **Antyx** est un projet libre, ouvert et gratuit d'isolation d'applications, distribué sous licence **GNU GPL v3.0** (voir [LICENSE](LICENSE)).
 
-## Boîte hors ligne sous Linux
+## Lancer une application graphique sous Linux
 
-Ouvrez **Outils → Boîte hors ligne**, choisissez un outil, saisissez quelques
-lignes et cliquez sur **Exécuter**. Les trois utilitaires système s’exécutent
-réellement sous Bubblewrap. Le texte est transmis sur l’entrée standard.
+Cliquez sur **Lancer en boîte**, choisissez une application et cliquez sur
+**Démarrer**. La fenêtre apparaît sur un écran X11 séparé, sans réseau externe.
+Le lanceur affiche les applications compatibles installées parmi l’horloge
+(`xclock`), la calculatrice (`xcalc`), les yeux animés (`xeyes`) et l’éditeur
+(`xedit`). Une seule application est lancée à la fois.
 
-| Outil | Effet |
-|---|---|
-| `sort` | Trie les lignes par octets (locale C). |
-| `wc -w` | Compte les mots. |
-| `uniq` | Supprime les répétitions de lignes consécutives. |
+**La session est temporaire.** Les fichiers créés dans la boîte disparaissent
+quand on l’arrête. Utilisez **Arrêter** ou fermez le lanceur. N’y confiez pas
+de données sensibles. Le processus Qt et le serveur Xephyr utilisent le bureau
+hôte. La boîte ne protège pas contre un hôte compromis.
 
-Chaque exécution dispose de son propre réseau et de son propre dossier temporaire.
-Les champs sont vidés à la fermeture de la boîte. Le journal ne reçoit pas leur contenu.
-Limites par traitement : 256 Kio en entrée et en sortie, dix secondes. Si Bubblewrap
-manque ou échoue, Antyx ne relance pas l’outil directement sur l’hôte.
+![Lancement d’une horloge dans Antyx](docs/launcher.png)
+
+Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr, xwininfo et au
+moins une application prise en charge. Sous Mint, les paquets correspondants
+incluent `bubblewrap`, `xserver-xephyr`, `x11-utils` et `x11-apps`.
+Le lancement échoue si le confinement ou l’écran ne peut pas être créé.
+Aucun programme n’est relancé directement sur l’hôte.
 
 L’arborescence principale reste une simulation. Les actions de lancement libre
 et d’arrêt des applications de cette liste sont désactivées.
@@ -43,7 +47,7 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 Démarrez `./build/antyx` sous Linux ou `build\Release\antyx.exe` avec Visual Studio.
-Sous Linux, les tests de la boîte nécessitent Bubblewrap et les trois utilitaires.
+Sous Linux, les tests internes de régression utilisent Bubblewrap et les utilitaires GNU Coreutils.
 Pour compiler également le contrôle réseau en Rust 1.74+, ajoutez
 `-DANTYX_NETWORK_TEST=ON` à la commande de configuration CMake.
 

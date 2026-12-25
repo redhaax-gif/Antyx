@@ -35,7 +35,7 @@ Principes non négociables :
 
 ### Lot 4 — Intégration Rust et interface Qt6
 - Introduction des modules Rust (parsing de profils, politiques d'isolation, vérifications).
-- Aperçu Qt en simulation disponible. Le menu Outils exécute le diagnostic Linux à sept contrôles. La boîte hors ligne lance trois outils fixes. Le lancement libre reste désactivé. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
+- Aperçu Qt en simulation disponible. Le menu Outils exécute le diagnostic Linux à sept contrôles. Le lanceur graphique ouvre quatre applications X11 prédéfinies. Le lancement libre reste désactivé. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
 
 ### Lot 5 — Durcissement et distribution
 - Audits de sécurité, tests de régression multiplateformes et paquets gratuits pour Linux Mint et Windows.
@@ -57,7 +57,7 @@ Principes non négociables :
 
 ## État de la boîte hors ligne
 
-- Linux : trois utilitaires réels et une sonde Rust de vérification du réseau.
+- Linux : lanceur graphique Xephyr, tests internes de traitement de texte et vérification du réseau par une sonde Rust.
 - Windows : version amont référencée et diagnostic local des composants Sandboxie.
 - Reste à réaliser : intégration du pilote Windows, profils applicatifs, VPN et DNS
   pour les usages connectés. La boîte hors ligne ne fournit aucune connexion VPN.

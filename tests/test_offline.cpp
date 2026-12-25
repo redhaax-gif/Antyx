@@ -1,11 +1,13 @@
 #include "../gui/window.hpp"
+#ifdef Q_OS_LINUX
+#include "offline_box.hpp"
+#endif
 
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
-#include <QEvent>
 #include <QEventLoop>
 #include <QLabel>
 #include <QPixmap>
@@ -34,9 +36,9 @@ int main(int argc, char **argv)
     auto *action = fenetre.findChild<QAction *>("offlineBox");
     auto *sandboxie = fenetre.findChild<QAction *>("sandboxieStatus");
     auto *journal = fenetre.findChild<QPlainTextEdit *>("journal");
-    EXIGER(action && sandboxie && journal);
+    EXIGER(!action && sandboxie && journal);
 #ifdef Q_OS_WIN
-    EXIGER(!action->isEnabled() && sandboxie->isEnabled());
+    EXIGER(sandboxie->isEnabled());
     auto *executer = fenetre.findChild<QAction *>("run");
     EXIGER(executer && !executer->isEnabled());
     bool deverrouille = false;
@@ -55,29 +57,22 @@ int main(int argc, char **argv)
     }
     EXIGER(journal->toPlainText().count("[Sandboxie]") > avant);
     EXIGER(!deverrouille && !executer->isEnabled());
-    EXIGER(!action->isEnabled() && !fenetre.findChild<QDialog *>("offlineDialog"));
+    EXIGER(!fenetre.findChild<QDialog *>("offlineDialog"));
 #else
     EXIGER(!sandboxie->isEnabled());
 #endif
-#ifndef Q_OS_LINUX
-    EXIGER(!action->isEnabled());
-#else
-    EXIGER(action->isEnabled());
-    bool retour = false;
-    bool bloquant = false;
-    QTimer::singleShot(0, &fenetre, [&] { bloquant = !retour; });
-    action->trigger();
-    retour = true;
+#ifdef Q_OS_LINUX
+    OfflineBoxDialog instance(&fenetre);
+    instance.setAttribute(Qt::WA_DeleteOnClose, false);
+    auto *dialogue = &instance;
+    dialogue->show();
     QApplication::processEvents();
-    EXIGER(!bloquant);
-    QDialog *dialogue = nullptr;
     QComboBox *outil = nullptr;
     QPlainTextEdit *entree = nullptr, *sortie = nullptr;
     QPushButton *lancer = nullptr, *arreter = nullptr;
     QLabel *statut = nullptr;
     const auto retrouver = [&] {
-        dialogue = fenetre.findChild<QDialog *>("offlineDialog");
-        if (!dialogue || !dialogue->isVisible())
+        if (dialogue->objectName() != "offlineDialog" || !dialogue->isVisible())
             return false;
         outil = dialogue->findChild<QComboBox *>("offlineTool");
         entree = dialogue->findChild<QPlainTextEdit *>("offlineInput");
@@ -154,10 +149,9 @@ int main(int argc, char **argv)
     EXIGER(resultat() == "PriveAntyx7429\nb\nPriveAntyx7429");
 
     EXIGER(!entree->toPlainText().isEmpty() && dialogue->close());
-    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QApplication::processEvents();
-    EXIGER(action->isEnabled());
-    action->trigger();
+    EXIGER(!dialogue->isVisible());
+    dialogue->show();
     QApplication::processEvents();
     EXIGER(retrouver());
     EXIGER(entree->toPlainText().isEmpty() && sortie->toPlainText().isEmpty() && !fuite);

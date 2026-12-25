@@ -34,7 +34,7 @@ L’état IsViewable établit que la fenêtre est affichable sur le serveur virt
 Il ne vérifie ni les pixels rendus ni la sûreté d’une future intégration au
 bureau réel. Aucun accès au presse-papiers, au GPU ou à Wayland n’est requis.
 
-## Boîte de traitement de texte
+## Banc de test interne de traitement de texte
 
 Le texte fourni est non fiable. Le programme hôte Qt lui donne accès aux seuls
 outils fixés par le code, par entrée standard. Le traitement ne passe pas par un
@@ -47,3 +47,20 @@ Le test Rust partage le préfixe Bubblewrap des outils. Il refuse le réseau de
 l’hôte et vérifie que seule la boucle locale est visible et que les chemins
 usuels du résolveur sont absents. Aucune requête DNS externe n’est émise.
 Ce test ne qualifie ni un VPN, ni le trafic d’un programme quelconque.
+
+## Lanceur graphique Linux
+
+Le processus de contrôle accepte quatre identifiants. Il démarre Xephyr sur
+l’hôte avec une autorisation aléatoire propre à la session et désactive l’écoute
+TCP. Le client reçoit uniquement la socket du serveur imbriqué et sa propre
+autorisation. Son répertoire personnel est temporaire. Les bibliothèques et
+programmes de /usr restent lisibles. Xephyr et le bureau X11 de l’hôte sont
+des composants de confiance. Les saisies et l’affichage peuvent être observés
+par le bureau hôte. Il ne s’agit pas d’une machine virtuelle.
+
+Le test de lancement attend une fenêtre X11 visible avant de vérifier l’arrêt.
+Le test réseau emploie les mêmes montages dans une session de test et substitue
+une sonde à l’application pour vérifier les espaces réseau, le résolveur et
+l’absence de fichiers témoins. Il ne mesure pas toutes les communications de
+chaque application. Les utilitaires de texte ne sont pas inclus dans le binaire
+de production.

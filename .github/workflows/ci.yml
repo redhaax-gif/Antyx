@@ -116,7 +116,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-qpa-plugins bubblewrap
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-qpa-plugins bubblewrap xserver-xephyr x11-apps x11-utils xauth xvfb x11-xkb-utils
           sudo apt-get install -y --no-install-recommends apparmor-profiles
           profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
           if test -f /etc/apparmor.d/bwrap-userns-restrict; then
@@ -144,3 +144,8 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/qt.log"
+      - name: Tester le lancement X11 et le réseau de la boîte graphique
+        if: runner.os == 'Linux'
+        run: |
+          ANTYX_TEST_LAUNCH=1 xvfb-run -a ctest --test-dir build -R '^launcher$' --output-on-failure
+          xvfb-run -a /usr/bin/python3 -I -B tests/check_display.py build/offline_check
