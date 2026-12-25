@@ -36,7 +36,33 @@ int main(int argc, char **argv)
     const bool reel = qgetenv("ANTYX_TEST_LAUNCH") == "1";
     const QString capture = qEnvironmentVariable("ANTYX_LAUNCH_SCREENSHOT");
     EXIGER(action);
-#ifndef Q_OS_LINUX
+#if defined(Q_OS_WIN)
+    EXIGER(action->isEnabled() && !reel);
+    auto *sandboxie = fenetre.findChild<QAction *>("sandboxieStatus");
+    EXIGER(sandboxie && sandboxie->isEnabled());
+    bool bloquant = false;
+    QTimer garde;
+    garde.setSingleShot(true);
+    QObject::connect(&garde, &QTimer::timeout, &fenetre, [&] {
+        bloquant = true;
+        if (auto *modal = QApplication::activeModalWidget())
+            modal->close();
+    });
+    garde.start(500);
+    action->trigger();
+    garde.stop();
+    QApplication::processEvents();
+    EXIGER(!bloquant);
+    QPointer<QDialog> dialogue = fenetre.findChild<QDialog *>("sandboxieLauncher");
+    EXIGER(dialogue && dialogue->isVisible());
+    if (!capture.isEmpty()) {
+        EXIGER(dialogue->grab().save(capture, "PNG"));
+    }
+    EXIGER(dialogue->close());
+    QApplication::processEvents();
+    EXIGER(!dialogue || !dialogue->isVisible());
+    std::puts("Dialogue du lanceur Sandboxie Windows vérifié (sans lancement réel)");
+#elif !defined(Q_OS_LINUX)
     EXIGER(!action->isEnabled() && !reel && capture.isEmpty());
 #else
     EXIGER(action->isEnabled());

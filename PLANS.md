@@ -34,8 +34,10 @@ Principes non négociables :
 - Prototype validé par des tests de refus strict en cas de fonctionnalité noyau absente ou bloquée.
 
 ### Lot 4 — Intégration Rust et interface Qt6
-- Introduction des modules Rust (parsing de profils, politiques d'isolation, vérifications).
-- Aperçu Qt en simulation disponible. Le menu Outils exécute le diagnostic Linux à sept contrôles. Le lanceur graphique ouvre quatre applications X11 prédéfinies. Le lancement libre reste désactivé. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
+- Introduction des modules Rust (sonde réseau `core/offline_check.rs`, futurs composants de politiques).
+- Interface Qt6 sans mode démonstration ni fausses données : affichage des applications Linux compatibles installées et de l’état réel de session, ou de l’état lecture seule des composants Sandboxie sous Windows.
+- Action unique **Lancer en boîte** active sous Linux (lanceur graphique Bubblewrap + Xephyr pour quatre applications X11 prédéfinies) et sous Windows (lanceur Sandboxie pour `.exe` dans une boîte existante, réglages VPN RAS et ouverture Sandboxie-Plus).
+- Outils de diagnostic dédiés : sonde Linux à sept contrôles (`isolationCheck`) et diagnostic Windows en lecture seule (`sandboxieStatus`).
 
 ### Lot 5 — Durcissement et distribution
 - Audits de sécurité, tests de régression multiplateformes et paquets gratuits pour Linux Mint et Windows.
@@ -55,9 +57,8 @@ Principes non négociables :
 - **Priorité CI distante** : privilégier la CI distante séquentielle (Linux puis Windows) pour la validation multiplateforme complète et limiter la charge locale à des vérifications ciblées (un build ou test à la fois).
 
 
-## État de la boîte hors ligne
+## État actuel
 
-- Linux : lanceur graphique Xephyr, tests internes de traitement de texte et vérification du réseau par une sonde Rust.
-- Windows : version amont référencée et diagnostic local des composants Sandboxie.
-- Reste à réaliser : intégration du pilote Windows, profils applicatifs, VPN et DNS
-  pour les usages connectés. La boîte hors ligne ne fournit aucune connexion VPN.
+- Linux : lanceur graphique Xephyr/Bubblewrap, tests internes de traitement de texte hors ligne, diagnostic 7 contrôles et vérification du réseau par sonde Rust.
+- Windows : lanceur Sandboxie (boîte existante, réglages VPN RAS, ouverture Sandboxie-Plus) et diagnostic en lecture seule des composants `SbieSvc` / `SbieDrv`.
+- Reste à réaliser : intégration plus poussée du moteur Windows, profils applicatifs avancés et routage VPN/DNS dédié sous Linux. La boîte hors ligne Linux ne fournit aucune connexion VPN.

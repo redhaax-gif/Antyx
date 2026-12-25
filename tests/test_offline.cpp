@@ -39,13 +39,7 @@ int main(int argc, char **argv)
     EXIGER(!action && sandboxie && journal);
 #ifdef Q_OS_WIN
     EXIGER(sandboxie->isEnabled());
-    auto *executer = fenetre.findChild<QAction *>("run");
-    EXIGER(executer && !executer->isEnabled());
-    bool deverrouille = false;
-    QObject surveillance;
-    QObject::connect(executer, &QAction::changed, &surveillance, [&] {
-        deverrouille |= executer->isEnabled();
-    });
+    EXIGER(!fenetre.findChild<QAction *>("run") && !fenetre.findChild<QAction *>("stop"));
     const auto avant = journal->toPlainText().count("[Sandboxie]");
     sandboxie->trigger();
     QElapsedTimer delai;
@@ -56,7 +50,6 @@ int main(int argc, char **argv)
         boucle.exec();
     }
     EXIGER(journal->toPlainText().count("[Sandboxie]") > avant);
-    EXIGER(!deverrouille && !executer->isEnabled());
     EXIGER(!fenetre.findChild<QDialog *>("offlineDialog"));
 #else
     EXIGER(!sandboxie->isEnabled());

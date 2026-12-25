@@ -24,16 +24,21 @@ incluent `bubblewrap`, `xserver-xephyr`, `x11-utils` et `x11-apps`.
 Le lancement échoue si le confinement ou l’écran ne peut pas être créé.
 Aucun programme n’est relancé directement sur l’hôte.
 
-L’arborescence principale reste une simulation. Les actions de lancement libre
-et d’arrêt des applications de cette liste sont désactivées.
+L’arborescence principale n’affiche plus aucune simulation ni fausse donnée :
+elle reflète les applications Linux compatibles réellement installées et l’état
+de session observé en direct (ou l’état des services Sandboxie sous Windows).
 
 ![Interface Antyx sous Linux Mint](docs/interface.png)
 
-## Windows
+## Windows (Sandboxie)
 
-**Outils → Diagnostic Sandboxie** interroge le service et le pilote locaux en lecture
-seule. Aucune installation ni isolation Windows n'est effectuée. La [référence aux
-sources de Sandboxie](engines/windows/README.md) reste optionnelle.
+- **Lancer en boîte** ouvre le lanceur Sandboxie Windows (dialogue non bloquant)
+  permettant de lancer un exécutable `.exe` dans une boîte Sandboxie existante,
+  de consulter les réglages VPN RAS Windows et d’ouvrir Sandboxie-Plus pour la
+  configuration proxy.
+- **Outils → Diagnostic Sandboxie** interroge le service (`SbieSvc`) et le pilote
+  (`SbieDrv`) locaux en lecture seule. Antyx ne prétend pas contrôler directement
+  les processus Sandboxie. Voir [engines/windows/README.md](engines/windows/README.md).
 
 ### Compiler l’interface
 
@@ -59,9 +64,9 @@ Elle crée brièvement des fichiers témoins dans votre dossier personnel et dan
 `/tmp`, et deux récepteurs locaux sur `127.0.0.1`. Elle ne contacte aucun serveur
 externe. Les scripts sont intégrés à l’exécutable Qt.
 
-Un succès concerne les sept contrôles de cette sonde. Il ne valide ni une
-boîte simulée, ni les communications d’une application réelle. La commande
-est désactivée sous Windows. Les deux sondes restent utilisables depuis le terminal.
+Un succès concerne les sept contrôles de cette sonde. Il ne valide pas les
+communications d’une application tierce quelconque. La commande est désactivée
+sous Windows. Les deux sondes restent utilisables depuis le terminal.
 
 Pour tester le parcours complet sur Linux après compilation :
 

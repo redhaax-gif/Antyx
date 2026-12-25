@@ -18,10 +18,12 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <functional>
 #include <memory>
 
 class AppLauncherDialog : public QDialog {
 public:
+    using StateCallback = std::function<void(const QString& appId, const QString& state)>;
     explicit AppLauncherDialog(QWidget* parent = nullptr) : QDialog(parent) {
         setObjectName(QStringLiteral("appDialog"));
         setWindowTitle(QStringLiteral("Lancer en boîte — Antyx"));
@@ -94,6 +96,22 @@ public:
 
     ~AppLauncherDialog() override { stopAndCleanupSync(); }
 
+    void setStateObserver(StateCallback cb) {
+        stateObserver_ = std::move(cb);
+        notifyState();
+    }
+
+    QString currentAppId() const { return activeAppId_; }
+    QString currentState() const {
+        return statusLabel_ ? statusLabel_->property("state").toString() : QStringLiteral("idle");
+    }
+
+    void preselectApp(const QString& appId) {
+        if (active_ || appId.isEmpty() || !appChoice_) return;
+        const int idx = appChoice_->findData(appId);
+        if (idx >= 0) appChoice_->setCurrentIndex(idx);
+    }
+
     void stopAndCleanupSync() {
         cleanup(true);
         resetIdleState();
@@ -123,6 +141,8 @@ private:
     bool active_ = false;
     bool stopping_ = false;
     bool ready_ = false;
+    QString activeAppId_;
+    StateCallback stateObserver_;
     QByteArray stdoutBuf_;
     std::unique_ptr<QTemporaryDir> tempDir_;
     std::unique_ptr<QProcess> proc_;
@@ -155,9 +175,16 @@ private:
                id == QStringLiteral("xeyes") || id == QStringLiteral("xedit");
     }
 
+    void notifyState() {
+        if (stateObserver_ && statusLabel_) {
+            stateObserver_(activeAppId_, statusLabel_->property("state").toString());
+        }
+    }
+
     void setStatus(const char* state, const QString& text) {
         statusLabel_->setProperty("state", QString::fromLatin1(state));
         statusLabel_->setText(text);
+        notifyState();
     }
 
     void updateControls() {
@@ -250,6 +277,7 @@ private:
         active_ = true;
         stopping_ = false;
         ready_ = false;
+        activeAppId_ = appId;
         stdoutBuf_.clear();
         tempDir_ = std::move(tmp);
         proc_ = std::make_unique<QProcess>();
@@ -328,6 +356,7 @@ private:
         active_ = false;
         stopping_ = false;
         ready_ = false;
+        activeAppId_.clear();
         stdoutBuf_.clear();
         for (auto* tptr : {&startTimer_, &killTimer_}) {
             if (*tptr) {

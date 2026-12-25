@@ -6,6 +6,9 @@
 #include "app_launcher.hpp"
 #include "diagnostic.hpp"
 #include "sandboxie_diag.hpp"
+#if defined(Q_OS_WIN)
+#include "sandboxie_launch.hpp"
+#endif
 
 class AntyxWindow : public QMainWindow {
 public:
@@ -18,10 +21,12 @@ public:
         applyStyle();
         setupChrome();
         setupCentralUi();
-        populateAndConnect();
-        if (auto* lab = boxes_->topLevelItem(1)) boxes_->setCurrentItem(lab);
-        updateSelectionUi();
-        updateStatusCounts();
+        connectSignals();
+        refreshRealState();
+    }
+
+    ~AntyxWindow() override {
+        if (appDialog_) appDialog_->setStateObserver({});
     }
 
 protected:
@@ -31,6 +36,11 @@ protected:
             appDialog_->stopAndCleanupSync();
             appDialog_->close();
         }
+#if defined(Q_OS_WIN)
+        if (auto* sbieDlg = findChild<QDialog*>(QStringLiteral("sandboxieLauncher"))) {
+            sbieDlg->close();
+        }
+#endif
         QMainWindow::closeEvent(e);
     }
 
@@ -39,15 +49,15 @@ private:
     QLineEdit* search_ = nullptr;
     QTabWidget* tabs_ = nullptr;
     QPlainTextEdit* journal_ = nullptr;
-    QLabel *detailTitle_ = nullptr, *detailProc_ = nullptr, *detailNet_ = nullptr;
-    QLabel *detailDisplay_ = nullptr, *detailHome_ = nullptr, *countsLabel_ = nullptr;
-    QAction *newBoxAct_ = nullptr, *deleteBoxAct_ = nullptr, *runAct_ = nullptr, *stopAct_ = nullptr;
-    QAction* isolationCheckAct_ = nullptr;
-    QAction* launchBoxAct_ = nullptr;
-    QAction* sandboxieStatusAct_ = nullptr;
+    QLabel *detailTitle_ = nullptr, *detailType_ = nullptr, *detailState_ = nullptr;
+    QLabel *detailNet_ = nullptr, *detailInfo_ = nullptr, *statusSummary_ = nullptr;
+    QAction *launchBoxAct_ = nullptr, *refreshAct_ = nullptr;
+    QAction *isolationCheckAct_ = nullptr, *sandboxieStatusAct_ = nullptr;
     AppLauncherDialog* appDialog_ = nullptr;
     QIcon cubeIcon_, winIcon_, clockIcon_, greenDot_, grayDot_;
     LinuxIsolationDiagnostic diag_{this};
+    QString liveAppId_;
+    QString liveSessionState_ = QStringLiteral("idle");
 
     template <typename Fn>
     static QIcon paintIcon(int size, Fn&& draw) {
@@ -125,25 +135,24 @@ private:
             a->setEnabled(on);
             return a;
         };
-        newBoxAct_ = mkAct("newBox", QStringLiteral("+ Nouvelle boîte"),
-            QStringLiteral("Créer une boîte simulée en mémoire."), true);
-        deleteBoxAct_ = mkAct("deleteBox", QStringLiteral("Supprimer"),
-            QStringLiteral("Supprimer la boîte sélectionnée en mémoire uniquement."), true);
-        runAct_ = mkAct("run", QStringLiteral("▷ Exécuter"),
-            QStringLiteral("Désactivé en mode Simulation : aucune exécution réelle."), false);
-        stopAct_ = mkAct("stop", QStringLiteral("□ Arrêter"),
-            QStringLiteral("Désactivé en mode Simulation : aucun arrêt de processus réel."), false);
+
 #if defined(Q_OS_LINUX)
+        const bool launchAvail = true;
+        const QString launchTip = QStringLiteral("Lancer une application graphique dans un écran privé sans réseau.");
         const bool linuxDiagAvail = true;
         const QString diagTip = QStringLiteral("Exécuter le diagnostic d'isolation Linux en arrière-plan.");
-        const QString launchTip = QStringLiteral("Lancer une application graphique dans un écran privé sans réseau.");
-#else
+#elif defined(Q_OS_WIN)
+        const bool launchAvail = true;
+        const QString launchTip = QStringLiteral("Ouvrir le lanceur Sandboxie Windows (boîte existante, VPN RAS, Sandboxie-Plus).");
         const bool linuxDiagAvail = false;
         const QString diagTip = QStringLiteral("Disponible uniquement sous Linux.");
-        const QString launchTip = QStringLiteral("Disponible uniquement sous Linux.");
+#else
+        const bool launchAvail = false;
+        const QString launchTip = QStringLiteral("Disponible uniquement sous Linux ou Windows.");
+        const bool linuxDiagAvail = false;
+        const QString diagTip = QStringLiteral("Disponible uniquement sous Linux.");
 #endif
-        isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
-        launchBoxAct_ = mkAct("launchBox", QStringLiteral("Lancer en boîte"), launchTip, linuxDiagAvail);
+
 #if defined(Q_OS_WIN)
         const bool winDiagAvail = true;
         const QString sbieTip = QStringLiteral("Vérifier en lecture seule l'état des services Sandboxie (SbieSvc / SbieDrv).");
@@ -151,35 +160,41 @@ private:
         const bool winDiagAvail = false;
         const QString sbieTip = QStringLiteral("Disponible uniquement sous Windows.");
 #endif
+
+        launchBoxAct_ = mkAct("launchBox", QStringLiteral("Lancer en boîte"), launchTip, launchAvail);
+        refreshAct_ = mkAct("refreshState", QStringLiteral("Actualiser"),
+            QStringLiteral("Actualiser l'état réel détecté sur la machine."), true);
+        isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
         sandboxieStatusAct_ = mkAct("sandboxieStatus", QStringLiteral("Diagnostic Sandboxie"), sbieTip, winDiagAvail);
 
         menuBar()->addMenu(QStringLiteral("Fichier"))->addAction(QStringLiteral("Quitter"), this, &QWidget::close);
-        auto* boxMenu = menuBar()->addMenu(QStringLiteral("Boîtes"));
-        boxMenu->addActions({newBoxAct_, deleteBoxAct_});
-        boxMenu->addSeparator();
-        boxMenu->addActions({runAct_, stopAct_});
         auto* viewMenu = menuBar()->addMenu(QStringLiteral("Affichage"));
+        viewMenu->addAction(refreshAct_);
+        viewMenu->addSeparator();
         viewMenu->addAction(QStringLiteral("Tout déplier"), this, [this] { boxes_->expandAll(); });
         viewMenu->addAction(QStringLiteral("Tout replier"), this, [this] { boxes_->collapseAll(); });
+
         auto* toolsMenu = menuBar()->addMenu(QStringLiteral("Outils"));
         toolsMenu->addAction(launchBoxAct_);
+        toolsMenu->addSeparator();
         toolsMenu->addAction(isolationCheckAct_);
         toolsMenu->addAction(sandboxieStatusAct_);
         toolsMenu->addSeparator();
         toolsMenu->addAction(QStringLiteral("Effacer le journal"), this, [this] { journal_->clear(); });
+
         menuBar()->addMenu(QStringLiteral("Aide"))->addAction(QStringLiteral("À propos d'Antyx"), this, [this] {
             QMessageBox::information(this, QStringLiteral("À propos d'Antyx"),
-                QStringLiteral("Antyx — Aperçu d'interface en mode Simulation pour les boîtes.\nLe diagnostic Linux et le lancement graphique en boîte isolée utilisent des moteurs dédiés."));
+                QStringLiteral("Antyx — Lanceur et diagnostic d'isolation.\n"
+                               "Linux : lancement graphique isolé (Bubblewrap + Xephyr) et sonde 7 contrôles.\n"
+                               "Windows : lancement via Sandboxie-Plus et diagnostic lecture seule."));
         });
 
         auto* tb = addToolBar(QStringLiteral("Actions"));
         tb->setMovable(false);
         tb->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        tb->addActions({newBoxAct_, runAct_, stopAct_});
-        tb->addSeparator();
-        tb->addAction(deleteBoxAct_);
-        tb->addSeparator();
         tb->addAction(launchBoxAct_);
+        tb->addSeparator();
+        tb->addAction(refreshAct_);
         auto* spacer = new QWidget(tb);
         spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         spacer->setStyleSheet(QStringLiteral("background: transparent;"));
@@ -191,16 +206,16 @@ private:
         search_->setFixedWidth(250);
         tb->addWidget(search_);
 
-        countsLabel_ = new QLabel(this);
-        countsLabel_->setContentsMargins(6, 0, 6, 0);
-        statusBar()->addWidget(countsLabel_);
+        statusSummary_ = new QLabel(this);
+        statusSummary_->setTextFormat(Qt::PlainText);
+        statusSummary_->setContentsMargins(6, 0, 6, 0);
+        statusBar()->addWidget(statusSummary_);
         const QString osName = QSysInfo::prettyProductName().trimmed();
-        auto* sim = new QLabel(osName.isEmpty() ? QStringLiteral("Simulation")
-            : QStringLiteral("%1  •  Simulation").arg(osName), this);
-        sim->setObjectName(QStringLiteral("simulation"));
-        sim->setTextFormat(Qt::PlainText);
-        sim->setStyleSheet(QStringLiteral("color: #efb16b; padding: 0 8px;"));
-        statusBar()->addPermanentWidget(sim);
+        auto* plat = new QLabel(osName.isEmpty() ? QStringLiteral("Antyx") : osName, this);
+        plat->setObjectName(QStringLiteral("platformLabel"));
+        plat->setTextFormat(Qt::PlainText);
+        plat->setStyleSheet(QStringLiteral("color: #efb16b; padding: 0 8px;"));
+        statusBar()->addPermanentWidget(plat);
     }
 
     void setupCentralUi() {
@@ -208,8 +223,8 @@ private:
         boxes_ = new QTreeWidget(splitter);
         boxes_->setObjectName(QStringLiteral("boxes"));
         boxes_->setColumnCount(5);
-        boxes_->setHeaderLabels({QStringLiteral("Boîte / Processus"), QStringLiteral("PID"),
-            QStringLiteral("État"), QStringLiteral("Réseau"), QStringLiteral("Mémoire")});
+        boxes_->setHeaderLabels({QStringLiteral("Composant / Application"), QStringLiteral("Type"),
+            QStringLiteral("État"), QStringLiteral("Réseau"), QStringLiteral("Détail")});
         boxes_->setUniformRowHeights(true);
         boxes_->setIconSize(QSize(18, 18));
         boxes_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -217,7 +232,7 @@ private:
         boxes_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         for (int c = 1; c < 5; ++c) {
             boxes_->header()->setSectionResizeMode(c, QHeaderView::Interactive);
-            boxes_->setColumnWidth(c, c == 1 ? 95 : 140);
+            boxes_->setColumnWidth(c, c == 4 ? 210 : 135);
         }
 
         tabs_ = new QTabWidget(splitter);
@@ -247,10 +262,10 @@ private:
             grid->addWidget(vl, r, c + 1);
             return vl;
         };
-        detailProc_ = addPair(0, 0, QStringLiteral("Processus"));
-        detailNet_ = addPair(1, 0, QStringLiteral("Réseau"));
-        detailDisplay_ = addPair(0, 2, QStringLiteral("Affichage"));
-        detailHome_ = addPair(1, 2, QStringLiteral("Dossier personnel"));
+        detailType_ = addPair(0, 0, QStringLiteral("Type"));
+        detailState_ = addPair(1, 0, QStringLiteral("État"));
+        detailNet_ = addPair(0, 2, QStringLiteral("Réseau"));
+        detailInfo_ = addPair(1, 2, QStringLiteral("Détail"));
         grid->setColumnMinimumWidth(1, 180);
         grid->setColumnStretch(4, 1);
         info->addLayout(grid);
@@ -259,7 +274,7 @@ private:
         journal_ = new QPlainTextEdit(tabs_);
         journal_->setObjectName(QStringLiteral("journal"));
         journal_->setReadOnly(true);
-        journal_->appendPlainText(QStringLiteral("[Simulation] Interface Antyx initialisée (en mémoire uniquement)."));
+        journal_->appendPlainText(QStringLiteral("Antyx prêt — état réel de la machine affiché."));
 
         tabs_->addTab(details, QStringLiteral("Détails"));
         tabs_->addTab(journal_, QStringLiteral("Journal"));
@@ -269,72 +284,168 @@ private:
         setCentralWidget(splitter);
     }
 
-    QTreeWidgetItem* addBoxItem(const QString& name, const QString& state, const QString& net) {
-        auto* item = new QTreeWidgetItem(boxes_, {name, QStringLiteral("—"), state, net, QStringLiteral("—")});
+    QTreeWidgetItem* addTopItem(const QString& name, const QString& type, const QString& state,
+                                const QString& net, const QString& detail, bool activeDot) {
+        auto* item = new QTreeWidgetItem(boxes_, {name, type, state, net, detail});
         item->setIcon(0, cubeIcon_);
-        item->setIcon(2, state == QStringLiteral("En cours") ? greenDot_ : grayDot_);
+        item->setIcon(2, activeDot ? greenDot_ : grayDot_);
         auto f = item->font(0);
         f.setBold(true);
         item->setFont(0, f);
         return item;
     }
 
-    void populateAndConnect() {
-        auto addP = [this](QTreeWidgetItem* b, const char* n, const char* p, const char* s, const char* net, const char* m, bool clock = false) {
-            auto* it = new QTreeWidgetItem(b, {QString::fromUtf8(n), QString::fromUtf8(p), QString::fromUtf8(s),
-                                               QString::fromUtf8(net), QString::fromUtf8(m)});
-            it->setIcon(0, clock ? clockIcon_ : winIcon_);
-            it->setIcon(2, QString::fromUtf8(s) == QStringLiteral("En cours") ? greenDot_ : grayDot_);
-        };
-        auto* nav = addBoxItem(QStringLiteral("Navigation"), QStringLiteral("En cours"), QStringLiteral("—"));
-        addP(nav, "firefox", "16472", "En cours", "443, 80", "352,7 Mio");
-        addP(nav, "Web Content", "16601", "En cours", "443", "237,4 Mio");
-        addP(nav, "Web Content", "16637", "En cours", "443", "198,1 Mio");
-        nav->setExpanded(true);
-        auto* lab = addBoxItem(QStringLiteral("Laboratoire"), QStringLiteral("En cours"), QStringLiteral("Coupé"));
-        addP(lab, "xclock", "17120", "En cours", "Hors ligne", "3,4 Mio", true);
-        addP(lab, "Xvfb", "17121", "En cours", "Hors ligne", "14,8 Mio");
-        lab->setExpanded(true);
-        addBoxItem(QStringLiteral("Travail"), QStringLiteral("Hors ligne"), QStringLiteral("—"));
-        addBoxItem(QStringLiteral("Téléchargements"), QStringLiteral("Hors ligne"), QStringLiteral("—"));
+    static QString humanSessionState(const QString& state) {
+        if (state == QStringLiteral("running")) return QStringLiteral("En cours");
+        if (state == QStringLiteral("starting")) return QStringLiteral("Démarrage");
+        if (state == QStringLiteral("stopped")) return QStringLiteral("Arrêté");
+        if (state == QStringLiteral("error")) return QStringLiteral("Erreur");
+        return QStringLiteral("Prêt");
+    }
 
-        connect(boxes_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem*, QTreeWidgetItem*) { updateSelectionUi(); });
-        connect(search_, &QLineEdit::textChanged, this, [this](const QString& t) { applyFilter(t); });
-        connect(newBoxAct_, &QAction::triggered, this, [this] {
-            bool ok = false;
-            const QString name = QInputDialog::getText(this, QStringLiteral("Nouvelle boîte"),
-                QStringLiteral("Nom de la boîte (simulation en mémoire) :"), QLineEdit::Normal, {}, &ok).trimmed();
-            if (!ok || name.isEmpty()) return;
-            auto* item = addBoxItem(name, QStringLiteral("Hors ligne"), QStringLiteral("Coupé"));
-            search_->clear();
-            boxes_->setCurrentItem(item);
-            journal_->appendPlainText(QStringLiteral("[Simulation] Boîte créée : ") + name);
-            updateSelectionUi();
-            updateStatusCounts();
-        });
-        connect(deleteBoxAct_, &QAction::triggered, this, [this] {
-            auto* cur = boxes_->currentItem();
-            if (!cur || cur->parent() != nullptr || cur->isHidden()) return;
-            const QString name = cur->text(0);
-            if (const int idx = boxes_->indexOfTopLevelItem(cur); idx >= 0) {
-                delete boxes_->takeTopLevelItem(idx);
-                journal_->appendPlainText(QStringLiteral("[Simulation] Boîte supprimée : ") + name);
-                applyFilter(search_->text());
-                updateStatusCounts();
+    void refreshRealState() {
+        const QString prevName = boxes_->currentItem() ? boxes_->currentItem()->text(0) : QString();
+        boxes_->clear();
+
+#if defined(Q_OS_LINUX)
+        const bool hasBwrap = QFileInfo(QStringLiteral("/usr/bin/bwrap")).isExecutable();
+        const bool hasPy = QFileInfo(QStringLiteral("/usr/bin/python3")).isExecutable();
+        const bool hasXephyr = QFileInfo(QStringLiteral("/usr/bin/Xephyr")).isExecutable();
+        const bool hasXwininfo = QFileInfo(QStringLiteral("/usr/bin/xwininfo")).isExecutable();
+        const bool engineReady = hasBwrap && hasPy && hasXephyr && hasXwininfo;
+        const bool sessionRunning = (liveSessionState_ == QStringLiteral("running"));
+        const QString sessionHuman = humanSessionState(liveSessionState_);
+        const QString engineState = engineReady ? sessionHuman : QStringLiteral("Prérequis manquants");
+        const QString engineDetail = engineReady
+            ? QStringLiteral("Session : %1 (écran privé)").arg(sessionHuman)
+            : QStringLiteral("Bubblewrap, Python 3, Xephyr et xwininfo requis");
+        auto* engine = addTopItem(QStringLiteral("Boîte graphique Linux"), QStringLiteral("Moteur"),
+            engineState, sessionRunning ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"),
+            engineDetail, sessionRunning);
+
+        struct AppDef {
+            const char* id;
+            const char* label;
+            bool isClock;
+        };
+        static constexpr AppDef kApps[] = {
+            {"xclock", "Horloge (xclock)", true},
+            {"xcalc", "Calculatrice (xcalc)", false},
+            {"xeyes", "Yeux suiveurs (xeyes)", false},
+            {"xedit", "Éditeur simple (xedit)", false},
+        };
+        int installedCount = 0;
+        for (const auto& app : kApps) {
+            const QString id = QString::fromLatin1(app.id);
+            const QString bin = QStringLiteral("/usr/bin/") + id;
+            if (!QFileInfo(bin).isExecutable()) continue;
+            ++installedCount;
+            const bool isRunningThis = (liveAppId_ == id && sessionRunning);
+            const bool isStartingThis = (liveAppId_ == id && liveSessionState_ == QStringLiteral("starting"));
+            const QString st = isRunningThis ? QStringLiteral("En cours")
+                : (isStartingThis ? QStringLiteral("Démarrage") : QStringLiteral("Installée"));
+            auto* child = new QTreeWidgetItem(engine, {QString::fromUtf8(app.label),
+                QStringLiteral("Application"), st,
+                isRunningThis ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"), bin});
+            child->setData(0, Qt::UserRole, id);
+            child->setIcon(0, app.isClock ? clockIcon_ : winIcon_);
+            child->setIcon(2, isRunningThis ? greenDot_ : grayDot_);
+        }
+        engine->setExpanded(true);
+
+        const bool diagReady = hasBwrap && hasPy;
+        addTopItem(QStringLiteral("Diagnostic Linux"), QStringLiteral("Sonde"),
+            diagReady ? QStringLiteral("Disponible") : QStringLiteral("Indisponible"),
+            QStringLiteral("Boucle locale"), QStringLiteral("7 contrôles (bwrap)"), diagReady);
+
+        const QString appWord = (installedCount > 1)
+            ? QStringLiteral("applications compatibles")
+            : QStringLiteral("application compatible");
+        statusSummary_->setText(QStringLiteral("%1 %2  •  Session : %3")
+            .arg(installedCount).arg(appWord, sessionHuman));
+#elif defined(Q_OS_WIN)
+        QString svcState = QStringLiteral("indisponible");
+        QString drvState = QStringLiteral("indisponible");
+        SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+        if (scm) {
+            svcState = antyx::queryWinServiceState(scm, L"SbieSvc");
+            drvState = antyx::queryWinServiceState(scm, L"SbieDrv");
+            CloseServiceHandle(scm);
+        }
+        const bool bothActive = (svcState == QStringLiteral("actif") && drvState == QStringLiteral("actif"));
+        const QString engineState = bothActive ? QStringLiteral("Services actifs") : QStringLiteral("Lecture seule");
+        auto* engine = addTopItem(QStringLiteral("Sandboxie (Windows)"), QStringLiteral("Moteur"),
+            engineState, QStringLiteral("Selon boîte"),
+            QStringLiteral("Diagnostic lecture seule (sans contrôle direct)"), bothActive);
+
+        auto addWinComp = [this, engine](const QString& name, const QString& type, const QString& st) {
+            const bool active = (st == QStringLiteral("actif"));
+            auto* child = new QTreeWidgetItem(engine, {name, type, st, QStringLiteral("—"),
+                QStringLiteral("État SCM lecture seule")});
+            child->setIcon(0, winIcon_);
+            child->setIcon(2, active ? greenDot_ : grayDot_);
+        };
+        addWinComp(QStringLiteral("Service SbieSvc"), QStringLiteral("Service"), svcState);
+        addWinComp(QStringLiteral("Pilote SbieDrv"), QStringLiteral("Pilote"), drvState);
+        engine->setExpanded(true);
+
+        statusSummary_->setText(QStringLiteral("Sandboxie — SbieSvc : %1, SbieDrv : %2").arg(svcState, drvState));
+#else
+        addTopItem(QStringLiteral("Moteur d'isolation"), QStringLiteral("Système"),
+            QStringLiteral("Indisponible"), QStringLiteral("—"),
+            QStringLiteral("Plateforme non prise en charge"), false);
+        statusSummary_->setText(QStringLiteral("Plateforme non prise en charge"));
+#endif
+
+        QTreeWidgetItem* toSelect = boxes_->topLevelItem(0);
+        if (!prevName.isEmpty()) {
+            for (int i = 0; i < boxes_->topLevelItemCount(); ++i) {
+                auto* top = boxes_->topLevelItem(i);
+                if (top->text(0) == prevName) { toSelect = top; break; }
+                for (int j = 0; j < top->childCount(); ++j) {
+                    if (top->child(j)->text(0) == prevName) { toSelect = top->child(j); break; }
+                }
             }
+        }
+        if (toSelect) boxes_->setCurrentItem(toSelect);
+        applyFilter(search_->text());
+    }
+
+    void connectSignals() {
+        connect(boxes_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem*, QTreeWidgetItem*) {
+            updateSelectionUi();
         });
+        connect(search_, &QLineEdit::textChanged, this, [this](const QString& t) { applyFilter(t); });
+        connect(refreshAct_, &QAction::triggered, this, [this] { refreshRealState(); });
+
         connect(launchBoxAct_, &QAction::triggered, this, [this] {
+#if defined(Q_OS_LINUX)
             if (!appDialog_) {
                 appDialog_ = new AppLauncherDialog(this);
+                appDialog_->setStateObserver([this](const QString& appId, const QString& state) {
+                    liveAppId_ = appId;
+                    liveSessionState_ = state;
+                    refreshRealState();
+                });
+            }
+            if (auto* cur = boxes_->currentItem(); cur && cur->parent() != nullptr) {
+                const QString selectedId = cur->data(0, Qt::UserRole).toString();
+                if (!selectedId.isEmpty()) appDialog_->preselectApp(selectedId);
             }
             appDialog_->show();
             appDialog_->raise();
             appDialog_->activateWindow();
+#elif defined(Q_OS_WIN)
+            antyx::openSandboxieLauncher(this, journal_);
+#endif
         });
+
         connect(sandboxieStatusAct_, &QAction::triggered, this, [this] {
             tabs_->setCurrentWidget(journal_);
             journal_->appendPlainText(antyx::querySandboxieReadOnlyStatus());
+            refreshRealState();
         });
+
         connect(isolationCheckAct_, &QAction::triggered, this, [this] {
             if (diag_.isRunning()) return;
             isolationCheckAct_->setEnabled(false);
@@ -353,19 +464,19 @@ private:
         const QString term = query.trimmed();
         QTreeWidgetItem* firstVisible = nullptr;
         for (int i = 0; i < boxes_->topLevelItemCount(); ++i) {
-            auto* box = boxes_->topLevelItem(i);
-            const bool boxMatch = term.isEmpty() || box->text(0).contains(term, Qt::CaseInsensitive);
+            auto* top = boxes_->topLevelItem(i);
+            const bool topMatch = term.isEmpty() || top->text(0).contains(term, Qt::CaseInsensitive);
             bool childMatch = false;
-            for (int j = 0; j < box->childCount(); ++j) {
-                auto* ch = box->child(j);
+            for (int j = 0; j < top->childCount(); ++j) {
+                auto* ch = top->child(j);
                 const bool self = ch->text(0).contains(term, Qt::CaseInsensitive);
-                ch->setHidden(!(term.isEmpty() || boxMatch || self));
+                ch->setHidden(!(term.isEmpty() || topMatch || self));
                 childMatch = childMatch || self;
             }
-            const bool vis = boxMatch || childMatch;
-            box->setHidden(!vis);
-            if (vis && !firstVisible) firstVisible = box;
-            if (!term.isEmpty() && childMatch) box->setExpanded(true);
+            const bool vis = topMatch || childMatch;
+            top->setHidden(!vis);
+            if (vis && !firstVisible) firstVisible = top;
+            if (!term.isEmpty() && childMatch) top->setExpanded(true);
         }
         auto* cur = boxes_->currentItem();
         if (!cur || cur->isHidden() || (cur->parent() && cur->parent()->isHidden()))
@@ -376,27 +487,15 @@ private:
     void updateSelectionUi() {
         auto* cur = boxes_->currentItem();
         if (!cur || cur->isHidden() || (cur->parent() && cur->parent()->isHidden())) {
-            deleteBoxAct_->setEnabled(false);
             detailTitle_->setText(QStringLiteral("Aucune sélection"));
-            detailProc_->setText(QStringLiteral("0"));
-            for (auto* l : {detailNet_, detailDisplay_, detailHome_}) l->setText(QStringLiteral("—"));
+            for (auto* l : {detailType_, detailState_, detailNet_, detailInfo_})
+                l->setText(QStringLiteral("—"));
             return;
         }
-        const bool isBox = (cur->parent() == nullptr);
-        deleteBoxAct_->setEnabled(isBox);
         detailTitle_->setText(cur->text(0));
-        detailProc_->setText(isBox ? QString::number(cur->childCount())
-            : QStringLiteral("PID %1 (%2)").arg(cur->text(1), cur->parent()->text(0)));
+        detailType_->setText(cur->text(1));
+        detailState_->setText(cur->text(2));
         detailNet_->setText(cur->text(3));
-        detailDisplay_->setText((!isBox || cur->text(0) == QStringLiteral("Laboratoire"))
-            ? QStringLiteral("Privé") : QStringLiteral("Isolé"));
-        detailHome_->setText(QStringLiteral("Bloqué"));
-    }
-
-    void updateStatusCounts() {
-        int active = 0, total = boxes_->topLevelItemCount();
-        for (int i = 0; i < total; ++i)
-            if (boxes_->topLevelItem(i)->text(2) == QStringLiteral("En cours")) ++active;
-        countsLabel_->setText(QStringLiteral("%1 boîtes   %2 actives").arg(total).arg(active));
+        detailInfo_->setText(cur->text(4));
     }
 };
