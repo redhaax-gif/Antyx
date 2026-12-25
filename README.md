@@ -7,7 +7,7 @@
 
 Dans **Lancer en boîte**, utilisez **Parcourir…** pour choisir un exécutable
 Linux natif (ELF) de confiance, par exemple `/usr/bin/xed` sur Mint. Cliquez sur
-**Démarrer**. La fenêtre apparaît sur un écran X11 séparé, sans réseau externe.
+**Démarrer**. La fenêtre apparaît sur un écran X11 redimensionnable, hors ligne par défaut.
 Les raccourcis pour `xclock`, `xcalc`, `xeyes` et `xedit` restent disponibles
 si ces programmes sont installés. Une seule session peut être active à la fois.
 
@@ -22,7 +22,30 @@ quand on l’arrête. Utilisez **Arrêter** ou fermez le lanceur. N’y confiez 
 de données sensibles. Le processus Qt et le serveur Xephyr utilisent le bureau
 hôte. La boîte ne protège pas contre un hôte compromis.
 
-![Lancement d’une horloge dans Antyx](docs/launcher.png)
+### Autoriser un site dans Firefox sur Mint
+
+1. Dans **Lancer en boîte**, choisissez **Firefox (navigateur)** et la taille de l’écran.
+   Antyx reconnaît le binaire natif `/usr/lib/firefox/firefox` de Mint, y compris
+   si vous sélectionnez le raccourci `/usr/bin/firefox`. Les éditions Snap et
+   Flatpak ne sont pas couvertes.
+2. Choisissez le mode réseau filtré et ajoutez le nom exact, par exemple
+   `example.com`. Le préfixe `www.`, les sous-domaines et les sites tiers
+   nécessitent chacun une autorisation distincte. La limite est de 16 noms.
+3. Démarrez puis saisissez `https://example.com/` dans la barre d’adresse.
+   Le journal regroupe les décisions par domaine. Les courbes montrent les
+   volumes transmis dans les tunnels sur les 30 dernières secondes.
+4. Cliquez sur **Arrêter** avant de modifier la liste. Les autorisations sont
+   effacées après chaque session. Un nouveau lancement se fait hors ligne par défaut.
+
+![Firefox sur Mint avec les tentatives bloquées au démarrage](docs/firefox-filter.png)
+
+Le filtre contrôle les destinations demandées au relais sur TCP 443. Il utilise
+le DNS de l’hôte et son adresse IP publique reste visible. Aucun port entrant
+n’est publié. Les réponses aux connexions permises peuvent contenir des données
+sensibles ou malveillantes. Le relais ne déchiffre pas les échanges et ne peut
+pas distinguer deux sites servis dans le même tunnel. Ce mode expérimental
+ne fournit ni anonymat ni VPN. Les autres applications Linux restent hors ligne.
+Voir [le périmètre et les tests](docs/security/network.md).
 
 Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr, xwininfo et au
 moins un exécutable graphique compatible. Sous Mint, les paquets correspondants

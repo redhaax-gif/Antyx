@@ -9,6 +9,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -88,12 +90,24 @@ int main(int argc, char **argv)
     auto *appDlg = dynamic_cast<AppLauncherDialog *>(dialogue.data());
     EXIGER(appDlg);
     auto *choix = dialogue->findChild<QComboBox *>("appChoice");
+    auto *ecran = dialogue->findChild<QComboBox *>("appScreen");
+    auto *modeReseau = dialogue->findChild<QComboBox *>("appNetworkMode");
+    auto *domaineInput = dialogue->findChild<QLineEdit *>("appDomainInput");
+    auto *domaineAdd = dialogue->findChild<QPushButton *>("appDomainAdd");
+    auto *domaineRemove = dialogue->findChild<QPushButton *>("appDomainRemove");
+    auto *allowList = dialogue->findChild<QListWidget *>("appAllowList");
+    auto *netLog = dialogue->findChild<QPlainTextEdit *>("appNetLog");
     auto *parcourir = dialogue->findChild<QPushButton *>("appBrowse");
     auto *demarrer = dialogue->findChild<QPushButton *>("appStart");
     auto *arreter = dialogue->findChild<QPushButton *>("appStop");
     QPointer<QLabel> statut = dialogue->findChild<QLabel *>("appStatus");
-    EXIGER(choix && parcourir && demarrer && arreter && statut);
+    EXIGER(choix && ecran && modeReseau && domaineInput && domaineAdd && domaineRemove
+           && allowList && netLog && parcourir && demarrer && arreter && statut);
     EXIGER(parcourir->isEnabled());
+    EXIGER(ecran->currentData().toString() == "1024x700");
+    EXIGER(ecran->findData("1280x800") >= 0 && ecran->findData("1600x900") >= 0);
+    EXIGER(modeReseau->currentData().toString() == "offline");
+    EXIGER(netLog->toPlainText().isEmpty());
 
     // Vérifier la clarté UX (réseau coupé et session temporaire).
     QString texteDialogue;
@@ -113,11 +127,76 @@ int main(int argc, char **argv)
         EXIGER((choix->findData(nom) >= 0) == present);
         disponibles += present;
     }
+    QString ffElf;
+    const bool hasFirefox = AppLauncherDialog::detectFirefoxElf(ffElf);
+    if (hasFirefox) {
+        EXIGER(choix->findData(ffElf) >= 0);
+        ++disponibles;
+    }
     EXIGER(choix->count() == disponibles);
     if (disponibles > 0) {
         EXIGER(etat() == "idle");
     } else {
         EXIGER(etat() == "error" && !demarrer->isEnabled());
+    }
+
+    // Validation des noms DNS publics exacts.
+    {
+        QString norm;
+        EXIGER(AppLauncherDialog::isValidPublicDomain("Example.ORG", norm) && norm == "example.org");
+        EXIGER(!AppLauncherDialog::isValidPublicDomain("localhost", norm));
+        EXIGER(!AppLauncherDialog::isValidPublicDomain("127.0.0.1", norm));
+        EXIGER(!AppLauncherDialog::isValidPublicDomain("printer.local", norm));
+        EXIGER(!AppLauncherDialog::isValidPublicDomain("https://example.org", norm));
+        EXIGER(!AppLauncherDialog::isValidPublicDomain("bad..example.org", norm));
+    }
+
+    // Si Firefox ELF présent : vérifier mode réseau explicite, redirection /usr/bin/firefox, édition règles et reset.
+    if (hasFirefox) {
+        auto *revoirRegles = dialogue->findChild<QPushButton *>("appReviewRules");
+        auto *modifierDomaine = dialogue->findChild<QPushButton *>("appDomainEdit");
+        auto *viderDomaines = dialogue->findChild<QPushButton *>("appDomainClear");
+        EXIGER(revoirRegles && modifierDomaine && viderDomaines);
+        EXIGER(appDlg->selectCustomBinary("/usr/bin/firefox"));
+        EXIGER(choix->currentData().toString() == ffElf);
+        EXIGER(modeReseau->isEnabled() && modeReseau->currentData().toString() == "offline");
+        EXIGER(revoirRegles->isEnabled());
+        revoirRegles->click();
+        QApplication::processEvents();
+        EXIGER(modeReseau->currentData().toString() == "allowlist");
+        EXIGER(netLog->toPlainText().isEmpty());
+        EXIGER(!appDlg->addAllowedDomain("localhost"));
+        EXIGER(!appDlg->addAllowedDomain("127.0.0.1"));
+        EXIGER(appDlg->addAllowedDomain("Example.ORG"));
+        EXIGER(allowList->count() == 1 && allowList->item(0)->text() == "example.org");
+        allowList->setCurrentRow(0);
+        QApplication::processEvents();
+        EXIGER(modifierDomaine->isEnabled() && appDlg->editSelectedDomain("Mozilla.ORG"));
+        EXIGER(allowList->item(0)->text() == "mozilla.org");
+        EXIGER(netLog->toPlainText().isEmpty());
+        // Changement d'application : réinitialisation obligatoire des autorisations.
+        if (const int idxClock = choix->findData("xclock"); idxClock >= 0) {
+            choix->setCurrentIndex(idxClock);
+            QApplication::processEvents();
+            EXIGER(allowList->count() == 0);
+            EXIGER(modeReseau->currentData().toString() == "offline" && !modeReseau->isEnabled());
+        }
+    }
+
+    // Vérifier le journal réseau borné par domaine (ALLOW / DENY / FLOW).
+    {
+        EXIGER(appDlg->handleLauncherEventLine("EVENT ALLOW example.org 123 456"));
+        EXIGER(appDlg->handleLauncherEventLine("EVENT DENY blocked.example 0 0"));
+        EXIGER(appDlg->handleLauncherEventLine("EVENT FLOW example.org 200 900"));
+        EXIGER(!appDlg->handleLauncherEventLine("EVENT BOGUS example.org 0 0"));
+        const QString logTxt = netLog->toPlainText();
+        EXIGER(logTxt.contains("example.org") && logTxt.contains("200") && logTxt.contains("900"));
+        EXIGER(logTxt.contains("blocked.example") && logTxt.contains("Bloqué"));
+        for (int i = 0; i < 70; ++i) {
+            EXIGER(appDlg->handleLauncherEventLine(
+                QByteArray("EVENT ALLOW d") + QByteArray::number(i) + ".example.org 1 2"));
+        }
+        EXIGER(netLog->toPlainText().split('\n', Qt::SkipEmptyParts).size() <= AppLauncherDialog::kMaxTrackedDomains);
     }
 
     // Validation du choix manuel de binaire ELF (sans exécution hôte ni divulgation chemin).
@@ -180,7 +259,21 @@ int main(int argc, char **argv)
         }
         return false;
     };
-    if (reel) {
+    const bool firefox = qgetenv("ANTYX_TEST_FIREFOX") == "1";
+    if (firefox) {
+        EXIGER(reel && hasFirefox && appDlg->selectCustomBinary("/usr/bin/firefox"));
+        modeReseau->setCurrentIndex(modeReseau->findData("allowlist"));
+        EXIGER(appDlg->addAllowedDomain("allow.antyx.example"));
+        EXIGER(demarrer->isEnabled());
+        demarrer->click();
+        EXIGER(attendre("running"));
+        EXIGER(!modeReseau->isEnabled() && !choix->isEnabled());
+        QEventLoop grace;
+        QTimer::singleShot(3000, &grace, &QEventLoop::quit);
+        grace.exec();
+        EXIGER(etat() == "running");
+        EXIGER(dialogue->findChild<QWidget *>("appNetGraph")->isVisible());
+    } else if (reel) {
         const int index = choix->findData("xclock");
         EXIGER(index >= 0);
         choix->setCurrentIndex(index);
@@ -194,12 +287,13 @@ int main(int argc, char **argv)
         EXIGER(arreter->isEnabled());
         arreter->click();
         EXIGER(attendre("stopped"));
+        EXIGER(allowList->count() == 0 && modeReseau->currentData().toString() == "offline");
     }
     EXIGER(dialogue && dialogue->close());
     QApplication::processEvents();
     EXIGER(!dialogue || !dialogue->isVisible());
     EXIGER(enregistre);
-    std::puts(reel ? "Démarrage et arrêt de xclock vérifiés" : "Dialogue du lanceur vérifié");
+    std::puts(firefox ? "Firefox filtré et remise à zéro vérifiés" : reel ? "Démarrage et arrêt de xclock vérifiés" : "Dialogue du lanceur vérifié");
 #endif
     return EXIT_SUCCESS;
 }

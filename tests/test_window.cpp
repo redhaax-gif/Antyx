@@ -147,6 +147,9 @@ int main(int argc, char **argv)
         if (fi.isFile() && fi.isExecutable())
             ++attendues;
     }
+    QString ffElf;
+    if (AppLauncherDialog::detectFirefoxElf(ffElf))
+        ++attendues;
     VERIFIER(moteur->childCount() == attendues, "Nombre d'applications Linux installées incohérent");
 
     recherche->setText("Aucun résultat Antyx 42");
@@ -165,7 +168,7 @@ int main(int argc, char **argv)
     arbre->setCurrentItem(sonde);
     VERIFIER(selection(arbre, titre, sonde), "Sélection de Diagnostic Linux incorrecte");
     // Vérifier qu'aucun chemin système/utilisateur n'est divulgué dans l'arbre ni dans Détails.
-    const QStringList cheminsInterdits{"/usr/bin/", "/home/", "/opt/", "/tmp/"};
+    const QStringList cheminsInterdits{"/usr/bin/", "/usr/lib/", "/home/", "/opt/", "/tmp/"};
     for (int i = 0; i < arbre->topLevelItemCount(); ++i) {
         auto *top = arbre->topLevelItem(i);
         for (int c = 0; c < arbre->columnCount(); ++c) {
@@ -195,7 +198,10 @@ int main(int argc, char **argv)
         auto *choix = dlg->findChild<QComboBox *>("appChoice");
         VERIFIER(statut && statut->property("state").toString() == "idle",
                  "Lancement automatique interdit à l'ouverture");
-        VERIFIER(choix && choix->currentData().toString() == attenduId,
+        const QString attenduData = (attenduId == QString::fromLatin1(AppLauncherDialog::kFirefoxAppKey))
+            ? ffElf
+            : attenduId;
+        VERIFIER(choix && choix->currentData().toString() == attenduData,
                  "Application sélectionnée non présélectionnée dans le lanceur");
         VERIFIER(dlg->close(), "Fermeture du lanceur échouée");
         QApplication::processEvents();

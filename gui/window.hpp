@@ -58,6 +58,7 @@ private:
     LinuxIsolationDiagnostic diag_{this};
     QString liveAppId_;
     QString liveSessionState_ = QStringLiteral("idle");
+    int liveAllowedDomains_ = 0;
 
     template <typename Fn>
     static QIcon paintIcon(int size, Fn&& draw) {
@@ -320,9 +321,13 @@ private:
         const QString engineDetail = engineReady
             ? QStringLiteral("Session temporaire : %1 (écran privé)").arg(sessionHuman)
             : QStringLiteral("Bubblewrap, Python 3, Xephyr et xwininfo requis");
+        const QString engineNet = !sessionRunning
+            ? QStringLiteral("Hors ligne")
+            : (liveAllowedDomains_ > 0
+                ? QStringLiteral("HTTPS 443 (%1 dom.)").arg(liveAllowedDomains_)
+                : QStringLiteral("Coupé"));
         auto* engine = addTopItem(QStringLiteral("Boîte graphique Linux"), QStringLiteral("Moteur"),
-            engineState, sessionRunning ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"),
-            engineDetail, sessionRunning);
+            engineState, engineNet, engineDetail, sessionRunning);
 
         struct AppDef {
             const char* id;
@@ -352,6 +357,26 @@ private:
             child->setData(0, Qt::UserRole, id);
             child->setIcon(0, app.isClock ? clockIcon_ : winIcon_);
             child->setIcon(2, isRunningThis ? greenDot_ : grayDot_);
+        }
+        QString ffElf;
+        if (AppLauncherDialog::detectFirefoxElf(ffElf)) {
+            ++installedCount;
+            const QString ffKey = QString::fromLatin1(AppLauncherDialog::kFirefoxAppKey);
+            const bool isRunningFf = (liveAppId_ == ffKey && sessionRunning);
+            const bool isStartingFf = (liveAppId_ == ffKey && sessionStarting);
+            const QString st = isRunningFf ? QStringLiteral("En cours")
+                : (isStartingFf ? QStringLiteral("Démarrage") : QStringLiteral("Installée"));
+            const QString ffNet = !isRunningFf
+                ? QStringLiteral("Hors ligne")
+                : (liveAllowedDomains_ > 0
+                    ? QStringLiteral("HTTPS 443 (%1 dom.)").arg(liveAllowedDomains_)
+                    : QStringLiteral("Coupé"));
+            auto* ffChild = new QTreeWidgetItem(engine, {QStringLiteral("Firefox (navigateur)"),
+                QStringLiteral("Application"), st, ffNet,
+                QStringLiteral("Écran privé (réseau coupé par défaut)")});
+            ffChild->setData(0, Qt::UserRole, ffKey);
+            ffChild->setIcon(0, winIcon_);
+            ffChild->setIcon(2, isRunningFf ? greenDot_ : grayDot_);
         }
         if (liveAppId_ == QString::fromLatin1(AppLauncherDialog::kCustomAppKey)
             && (sessionRunning || sessionStarting)) {
@@ -439,10 +464,13 @@ private:
             }
             if (!appDialog_) {
                 appDialog_ = new AppLauncherDialog(this);
-                appDialog_->setStateObserver([this](const QString& appId, const QString& state) {
-                    if (liveAppId_ == appId && liveSessionState_ == state) return;
+                appDialog_->setStateObserver([this](const QString& appId, const QString& state, int allowedDomains) {
+                    if (liveAppId_ == appId && liveSessionState_ == state && liveAllowedDomains_ == allowedDomains) {
+                        return;
+                    }
                     liveAppId_ = appId;
                     liveSessionState_ = state;
+                    liveAllowedDomains_ = allowedDomains;
                     refreshRealState();
                 });
             }

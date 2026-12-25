@@ -2,6 +2,8 @@
   <qresource prefix="/">
     <file>shield.png</file>
     <file alias="launcher.py">../tools/launcher.py</file>
+    <file alias="gateway.py">../tools/gateway.py</file>
+    <file alias="bridge.py">../tools/bridge.py</file>
     <file alias="tests/test_isolation.py">../tests/test_isolation.py</file>
     <file alias="tools/probe_linux.py">../tools/probe_linux.py</file>
   </qresource>

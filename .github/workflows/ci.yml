@@ -150,3 +150,5 @@ jobs:
           ANTYX_TEST_LAUNCH=1 xvfb-run -a ctest --test-dir build -R '^launcher$' --output-on-failure
           xvfb-run -a /usr/bin/python3 -I -B tests/check_display.py build/offline_check
           timeout 90s /usr/bin/python3 -I -B tests/test_linux_launcher.py -v
+          timeout 45s /usr/bin/python3 -I -B -W error tests/test_gateway.py -v
+          timeout 45s xvfb-run -a /usr/bin/python3 -I -B -W error tests/test_filtered.py -v

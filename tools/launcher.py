@@ -1,4 +1,4 @@
-"""One isolated X11 ELF client per disposable offline Linux session."""
+"""One isolated X11 ELF client per disposable Linux session."""
 import ctypes
 from dataclasses import dataclass
 import os
@@ -211,7 +211,22 @@ def command(target, display, cookie, target_fd=None):
     return args
 
 
+def filtered_command(args, endpoint):
+    if args[-2:] != ['--', '/usr/lib/firefox/firefox']:
+        raise ValueError('unsupported client')
+    return args[:-2] + [
+        '--dir', '/run/antyx', '--ro-bind', str(endpoint), '/run/antyx/connect',
+        '--ro-bind', str(Path(__file__).with_name('bridge.py')), '/run/antyx/bridge.py',
+        '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py']
+
+
 def run(raw_arg):
+    allow = os.environ.get('ANTYX_ALLOW', '')
+    size = os.environ.get('ANTYX_SCREEN', '1024x700')
+    if size not in ('1024x700', '1280x800', '1600x900'):
+        return 69
+    if allow and raw_arg != '/usr/lib/firefox/firefox':
+        return 69
     if not os.environ.get('DISPLAY'):
         return 69
     for exe in ('Xephyr', 'bwrap', 'xwininfo'):
@@ -228,12 +243,26 @@ def run(raw_arg):
             os.chmod(tmp, 0o700)
             cookie = Path(tmp) / 'auth'
             auth_file(cookie)
-            server = client = None
+            server = client = gateway = None
             try:
+                if allow:
+                    if stat.S_ISFIFO(os.fstat(1).st_mode):
+                        os.set_blocking(1, False)
+                    endpoint = Path(tmp) / 'connect'
+                    gateway = sp.Popen(
+                        ['/usr/bin/python3', '-I', '-B', str(Path(__file__).with_name('gateway.py')),
+                         str(endpoint)], env={'ANTYX_ALLOW': allow}, stdin=sp.DEVNULL,
+                        stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0, preexec_fn=child_guard)
+                    if (not select.select([gateway.stdout], [], [], 4)[0]
+                            or gateway.stdout.readline(32).strip() != b'LISTENING'
+                            or not endpoint.is_socket()):
+                        return 69
+                    os.set_blocking(gateway.stdout.fileno(), False)
+                    pending = b''
                 server = sp.Popen(['/usr/bin/Xephyr', '-displayfd', '1', '-auth', str(cookie),
-                                   '-screen', '800x560', '-nolisten', 'tcp', '-noreset',
+                                   '-screen', size, '-resizeable', '-nolisten', 'tcp', '-noreset',
                                    '-no-host-grab', '-extension', 'MIT-SHM',
-                                   '-title', 'Antyx — ' + target.label + ' (hors ligne)'],
+                                   '-title', 'Antyx — ' + target.label + (' (filtré)' if allow else ' (hors ligne)')],
                                   env=host, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL,
                                   close_fds=True, preexec_fn=child_guard)
                 until = time.monotonic() + 8
@@ -247,7 +276,10 @@ def run(raw_arg):
                 if not sock.is_socket() or sock.stat().st_uid != os.getuid():
                     return 69
                 pass_fds = (target_fd,) if target_fd is not None else ()
-                client = sp.Popen(command(target, display, cookie, target_fd=target_fd),
+                args = command(target, display, cookie, target_fd=target_fd)
+                if gateway:
+                    args = filtered_command(args, endpoint)
+                client = sp.Popen(args,
                                   env={}, cwd=tmp, pass_fds=pass_fds,
                                   stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
                                   close_fds=True, preexec_fn=child_guard)
@@ -256,6 +288,20 @@ def run(raw_arg):
                     target_fd = None
                 ready = False
                 while not stopping and server.poll() is None and client.poll() is None:
+                    if gateway:
+                        if gateway.poll() is not None:
+                            return 69
+                        chunk = gateway.stdout.read(4096)
+                        if chunk == b'':
+                            return 69
+                        if chunk:
+                            *records, pending = (pending + chunk).split(b'\n')
+                            if len(pending) > 512:
+                                return 69
+                            for record in records:
+                                if not record.startswith(b'EVENT ') or len(record) > 512:
+                                    return 69
+                                print(record.decode('ascii'), flush=True)
                     if not ready:
                         if time.monotonic() >= until:
                             return 69
@@ -283,6 +329,7 @@ def run(raw_arg):
                     return 69
                 return 0 if client.returncode == 0 else 69
             finally:
+                stop(gateway)
                 stop(client)
                 stop(server)
     finally:

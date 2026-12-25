@@ -1,0 +1,543 @@
+"""Unprivileged asyncio HTTP CONNECT gateway on a private UNIX socket.
+
+Enforces an exact lowercase ASCII public DNS allowlist, port 443 only,
+absolute DNS resolution, strict public IPv4 validation (no 2nd lookup),
+no header/URL relay, live per-domain byte counters, and parent-death exit.
+"""
+import asyncio
+import ctypes
+import ipaddress
+import os
+from pathlib import Path
+import signal
+import socket
+import stat
+import sys
+import threading
+import time
+
+MAX_ALLOW_DOMAINS = 16
+MAX_CONCURRENT_CONNS = 32
+MAX_REQUEST_LINE = 1024
+MAX_HEADER_LINES = 32
+MAX_HEADER_BYTES = 16384
+HEADER_TIMEOUT = 5.0
+DNS_TIMEOUT = 5.0
+CONNECT_TIMEOUT = 8.0
+IDLE_TIMEOUT = 120.0
+FLOW_INTERVAL = 0.5
+FLOW_BYTE_STEP = 16384
+CHUNK_SIZE = 16384
+
+LOCAL_TLDS = frozenset({
+    'localhost', 'local', 'localdomain', 'internal', 'arpa',
+    'lan', 'home', 'corp', 'intranet', 'invalid', 'onion',
+})
+
+NON_PUBLIC_IPV4_NETS = (
+    ipaddress.IPv4Network('0.0.0.0/8'),
+    ipaddress.IPv4Network('10.0.0.0/8'),
+    ipaddress.IPv4Network('100.64.0.0/10'),
+    ipaddress.IPv4Network('127.0.0.0/8'),
+    ipaddress.IPv4Network('169.254.0.0/16'),
+    ipaddress.IPv4Network('172.16.0.0/12'),
+    ipaddress.IPv4Network('192.0.0.0/24'),
+    ipaddress.IPv4Network('192.0.2.0/24'),
+    ipaddress.IPv4Network('192.88.99.0/24'),
+    ipaddress.IPv4Network('192.168.0.0/16'),
+    ipaddress.IPv4Network('198.18.0.0/15'),
+    ipaddress.IPv4Network('198.51.100.0/24'),
+    ipaddress.IPv4Network('203.0.113.0/24'),
+    ipaddress.IPv4Network('224.0.0.0/4'),
+    ipaddress.IPv4Network('240.0.0.0/4'),
+    ipaddress.IPv4Network('255.255.255.255/32'),
+)
+
+
+def _validate_public_domain(domain: str) -> str:
+    if not isinstance(domain, str) or not domain or len(domain) > 253:
+        raise ValueError('invalid domain length')
+    if not domain.isascii() or domain != domain.lower():
+        raise ValueError('domain must be lowercase ASCII')
+    if domain.startswith('.') or domain.endswith('.') or '..' in domain:
+        raise ValueError('invalid domain dots')
+    try:
+        ipaddress.ip_address(domain)
+        raise ValueError('IP literal refused')
+    except ValueError as exc:
+        if str(exc) == 'IP literal refused':
+            raise
+    labels = domain.split('.')
+    if len(labels) < 2:
+        raise ValueError('single-label host refused')
+    for label in labels:
+        if not label or len(label) > 63:
+            raise ValueError('invalid label length')
+        if label.startswith('-') or label.endswith('-'):
+            raise ValueError('invalid label hyphen')
+        if not all(('a' <= c <= 'z') or ('0' <= c <= '9') or c == '-' for c in label):
+            raise ValueError('invalid label character')
+    tld = labels[-1]
+    if tld.isdigit() or tld in LOCAL_TLDS:
+        raise ValueError('local or numeric TLD refused')
+    return domain
+
+
+def parse_allow(raw: str) -> frozenset:
+    if not isinstance(raw, str):
+        raise ValueError('ANTYX_ALLOW must be a string')
+    if raw == '':
+        return frozenset()
+    parts = raw.split(',')
+    if len(parts) > MAX_ALLOW_DOMAINS:
+        raise ValueError('too many allowed domains')
+    domains = []
+    for part in parts:
+        domains.append(_validate_public_domain(part))
+    return frozenset(domains)
+
+
+def is_public_ipv4(addr: str) -> bool:
+    try:
+        ip = ipaddress.IPv4Address(addr)
+    except ValueError:
+        return False
+    if (ip.is_private or ip.is_loopback or ip.is_link_local or
+            ip.is_multicast or ip.is_reserved or ip.is_unspecified or not ip.is_global):
+        return False
+    return not any(ip in net for net in NON_PUBLIC_IPV4_NETS)
+
+
+def sanitize_event_domain(raw: str) -> str:
+    if not isinstance(raw, str):
+        return 'invalid'
+    cleaned = ''.join(c for c in raw.lower() if c.isascii() and (c.isalnum() or c in '.-_'))[:128]
+    return cleaned or 'invalid'
+
+
+def parse_connect_authority(authority: str):
+    """Parse strict '<public-dns>:443' authority. Returns (domain, 443) or raises ValueError."""
+    if not authority or '@' in authority or '/' in authority or '[' in authority or ']' in authority:
+        raise ValueError('ambiguous authority')
+    if authority.count(':') != 1:
+        raise ValueError('host:port required')
+    host_raw, port_raw = authority.split(':', 1)
+    if port_raw != '443':
+        raise ValueError('only port 443 allowed')
+    host = host_raw.lower()
+    if host != host_raw and not host_raw.isascii():
+        raise ValueError('non-ASCII host')
+    domain = _validate_public_domain(host)
+    return domain, 443
+
+
+def _install_parent_death_signal(initial_ppid: int) -> None:
+    if sys.platform != 'linux':
+        return
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        # PR_SET_PDEATHSIG = 1
+        libc.prctl(1, signal.SIGTERM, 0, 0, 0)
+    except OSError:
+        pass
+    if os.getppid() != initial_ppid:
+        os._exit(0)
+
+
+async def default_resolver(domain: str, port: int):
+    loop = asyncio.get_running_loop()
+    # Absolute FQDN (trailing dot) avoids /etc/resolv.conf search-domain spoofing.
+    infos = await asyncio.wait_for(
+        loop.getaddrinfo(domain + '.', port, family=socket.AF_INET, type=socket.SOCK_STREAM),
+        timeout=DNS_TIMEOUT,
+    )
+    addrs = []
+    for family, _socktype, _proto, _canon, sockaddr in infos:
+        if family != socket.AF_INET or not sockaddr:
+            raise ValueError('non-IPv4 resolution result')
+        ip_str = sockaddr[0]
+        if ip_str not in addrs:
+            addrs.append(ip_str)
+    return addrs
+
+
+async def default_connector(ip_addr: str, port: int):
+    # Connect directly to the already-validated IPv4 literal: never triggers a 2nd DNS lookup.
+    return await asyncio.wait_for(
+        asyncio.open_connection(host=ip_addr, port=port, family=socket.AF_INET),
+        timeout=CONNECT_TIMEOUT,
+    )
+
+
+class ConnectGateway:
+    def __init__(self, allowlist: frozenset, emit=None, resolver=None, connector=None,
+                 max_conns: int = MAX_CONCURRENT_CONNS,
+                 header_timeout: float = HEADER_TIMEOUT,
+                 idle_timeout: float = IDLE_TIMEOUT):
+        self.allowlist = frozenset(allowlist)
+        self._emit = emit or self._stdout_emit
+        self._resolver = resolver or default_resolver
+        self._connector = connector or default_connector
+        self._max_conns = max_conns
+        self._header_timeout = header_timeout
+        self._idle_timeout = idle_timeout
+        self._active_conns = 0
+        self._totals = {}  # domain -> [tx_bytes, rx_bytes]
+        self._last_reported = {}  # domain -> (tx_bytes, rx_bytes)
+        self._server = None
+        self._tasks = set()
+        self._writers = set()
+        self._flow_task = None
+        self._closing = False
+
+    @staticmethod
+    def _stdout_emit(line: str) -> None:
+        try:
+            record = (line + '\n').encode('ascii')
+            if os.write(1, record) != len(record):
+                os._exit(69)
+        except OSError:
+            # No unobserved traffic if the controller stops draining the pipe.
+            os._exit(69)
+
+    def emit_event(self, kind: str, domain: str, tx: int, rx: int) -> None:
+        self._emit(f'EVENT {kind} {sanitize_event_domain(domain)} {int(tx)} {int(rx)}')
+
+    def _get_totals(self, domain: str):
+        pair = self._totals.get(domain)
+        if pair is None:
+            pair = [0, 0]
+            self._totals[domain] = pair
+        return pair
+
+    def _flush_domain_flow(self, domain: str) -> None:
+        pair = self._totals.get(domain)
+        if pair is None:
+            return
+        cur = (pair[0], pair[1])
+        if cur != self._last_reported.get(domain, (0, 0)):
+            self._last_reported[domain] = cur
+            self.emit_event('FLOW', domain, cur[0], cur[1])
+
+    async def _flow_reporter(self) -> None:
+        try:
+            while not self._closing:
+                await asyncio.sleep(FLOW_INTERVAL)
+                for domain in list(self._totals.keys()):
+                    self._flush_domain_flow(domain)
+        except asyncio.CancelledError:
+            pass
+
+    async def start(self, socket_path: str):
+        path = Path(socket_path)
+        if os.path.lexists(path):
+            raise ValueError('socket path already exists')
+        old_umask = os.umask(0o177)
+        try:
+            self._server = await asyncio.start_unix_server(
+                self._handle_client_wrapper, path=str(path), backlog=32
+            )
+        finally:
+            os.umask(old_umask)
+        os.chmod(path, 0o600)
+        self._closing = False
+        self._flow_task = asyncio.create_task(self._flow_reporter())
+        self._emit('LISTENING')
+        return self._server
+
+    async def close(self, socket_path: str = None):
+        self._closing = True
+        if self._server is not None:
+            self._server.close()
+        if self._flow_task is not None:
+            self._flow_task.cancel()
+        # Abort all active client/upstream transports BEFORE wait_closed() so Python 3.12+
+        # Server.wait_closed() never blocks on open tunnels.
+        for w in list(self._writers):
+            try:
+                if w.transport is not None:
+                    w.transport.abort()
+                else:
+                    w.close()
+            except OSError:
+                pass
+        for task in list(self._tasks):
+            task.cancel()
+        pending = list(self._tasks)
+        if self._flow_task is not None:
+            pending.append(self._flow_task)
+        if pending:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*pending, return_exceptions=True),
+                    timeout=1.0,
+                )
+            except asyncio.TimeoutError:
+                pass
+        self._flow_task = None
+        if self._server is not None:
+            try:
+                await asyncio.wait_for(self._server.wait_closed(), timeout=0.5)
+            except asyncio.TimeoutError:
+                pass
+            self._server = None
+        for domain in list(self._totals.keys()):
+            self._flush_domain_flow(domain)
+        if socket_path:
+            _unlink_socket_safe(socket_path)
+
+    def _handle_client_wrapper(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        task = asyncio.current_task()
+        if task is not None:
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return self.handle_client(reader, writer)
+
+    @staticmethod
+    async def _send_http_error(writer: asyncio.StreamWriter, status: str):
+        try:
+            writer.write(f'HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'.encode('ascii'))
+            await writer.drain()
+        except OSError:
+            pass
+
+    async def _read_connect_request(self, reader: asyncio.StreamReader):
+        deadline = time.monotonic() + self._header_timeout
+        raw_line = await asyncio.wait_for(
+            reader.readline(), timeout=max(0.05, deadline - time.monotonic())
+        )
+        if not raw_line or len(raw_line) > MAX_REQUEST_LINE or not raw_line.endswith(b'\n'):
+            raise ValueError('invalid request line')
+        line = raw_line.rstrip(b'\r\n').decode('ascii')
+        parts = line.split(' ')
+        if len(parts) != 3:
+            raise ValueError('malformed request line')
+        method, authority, version = parts
+        if version not in ('HTTP/1.1', 'HTTP/1.0'):
+            raise ValueError('unsupported HTTP version')
+
+        # Read and discard client headers strictly without relaying them upstream.
+        total_bytes = len(raw_line)
+        header_lines = 0
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise asyncio.TimeoutError('header timeout')
+            hline = await asyncio.wait_for(reader.readline(), timeout=rem)
+            if not hline:
+                raise ValueError('incomplete headers')
+            total_bytes += len(hline)
+            header_lines += 1
+            if total_bytes > MAX_HEADER_BYTES or header_lines > MAX_HEADER_LINES:
+                raise ValueError('headers too large')
+            if hline in (b'\r\n', b'\n'):
+                break
+        return method, authority
+
+    async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        if self._closing or self._active_conns >= self._max_conns:
+            await self._send_http_error(writer, '503 Service Unavailable')
+            writer.close()
+            return
+        self._active_conns += 1
+        self._writers.add(writer)
+        up_writer = None
+        try:
+            try:
+                method, authority = await self._read_connect_request(reader)
+            except (asyncio.TimeoutError, UnicodeDecodeError, ValueError):
+                self.emit_event('DENY', 'invalid', 0, 0)
+                await self._send_http_error(writer, '400 Bad Request')
+                return
+
+            if method != 'CONNECT':
+                self.emit_event('DENY', 'invalid', 0, 0)
+                await self._send_http_error(writer, '405 Method Not Allowed')
+                return
+
+            try:
+                domain, port = parse_connect_authority(authority)
+            except ValueError:
+                safe_host = 'invalid' if any(c in authority for c in '/?@#') else authority.split(':', 1)[0]
+                self.emit_event('DENY', safe_host, 0, 0)
+                await self._send_http_error(writer, '403 Forbidden')
+                return
+
+            # Strict pre-DNS allowlist check: zero DNS lookups for disallowed domains.
+            if domain not in self.allowlist:
+                self.emit_event('DENY', domain, 0, 0)
+                await self._send_http_error(writer, '403 Forbidden')
+                return
+
+            try:
+                resolved_ips = await self._resolver(domain, port)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self.emit_event('DENY', domain, 0, 0)
+                await self._send_http_error(writer, '502 Bad Gateway')
+                return
+
+            if not resolved_ips or not all(is_public_ipv4(ip) for ip in resolved_ips):
+                self.emit_event('DENY', domain, 0, 0)
+                await self._send_http_error(writer, '403 Forbidden')
+                return
+
+            # Connect strictly to the validated public IPv4 literal (no 2nd DNS resolution).
+            target_ip = resolved_ips[0]
+            try:
+                up_reader, up_writer = await self._connector(target_ip, port)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self.emit_event('DENY', domain, 0, 0)
+                await self._send_http_error(writer, '502 Bad Gateway')
+                return
+
+            self._writers.add(up_writer)
+            totals = self._get_totals(domain)
+            self._last_reported[domain] = (totals[0], totals[1])
+            self.emit_event('ALLOW', domain, totals[0], totals[1])
+            writer.write(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+            await writer.drain()
+
+            await self._relay_tunnel(domain, reader, writer, up_reader, up_writer)
+        finally:
+            self._active_conns -= 1
+            for w in (up_writer, writer):
+                if w is not None:
+                    self._writers.discard(w)
+                    try:
+                        if self._closing and w.transport is not None:
+                            w.transport.abort()
+                        else:
+                            w.close()
+                            await asyncio.wait_for(w.wait_closed(), timeout=0.2)
+                    except (OSError, asyncio.TimeoutError, asyncio.CancelledError):
+                        pass
+
+    async def _relay_tunnel(self, domain: str, c_reader, c_writer, u_reader, u_writer):
+        totals = self._get_totals(domain)
+
+        async def pump(src, dst, idx: int):
+            try:
+                while not self._closing:
+                    data = await asyncio.wait_for(src.read(CHUNK_SIZE), timeout=self._idle_timeout)
+                    if not data:
+                        break
+                    dst.write(data)
+                    await dst.drain()
+                    totals[idx] += len(data)
+            except (asyncio.TimeoutError, OSError, asyncio.CancelledError):
+                pass
+            finally:
+                try:
+                    if not self._closing and dst.can_write_eof():
+                        dst.write_eof()
+                except OSError:
+                    pass
+
+        t_up = asyncio.create_task(pump(c_reader, u_writer, 0))
+        t_down = asyncio.create_task(pump(u_reader, c_writer, 1))
+        try:
+            await asyncio.gather(t_up, t_down)
+        finally:
+            for t in (t_up, t_down):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(t_up, t_down, return_exceptions=True)
+            self._flush_domain_flow(domain)
+
+
+def _unlink_socket_safe(socket_path: str) -> None:
+    if not socket_path:
+        return
+    try:
+        st = os.lstat(socket_path)
+        if stat.S_ISSOCK(st.st_mode):
+            os.unlink(socket_path)
+    except OSError:
+        pass
+
+
+def _arm_hard_exit(socket_path: str, delay: float = 1.5) -> None:
+    def _force():
+        _unlink_socket_safe(socket_path)
+        os._exit(0)
+    timer = threading.Timer(delay, _force)
+    timer.daemon = True
+    timer.start()
+
+
+async def _serve_forever(socket_path: str, allowlist: frozenset, initial_ppid: int) -> int:
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    hard_exit_armed = False
+
+    def request_shutdown():
+        nonlocal hard_exit_armed
+        if not hard_exit_armed:
+            hard_exit_armed = True
+            _arm_hard_exit(socket_path, delay=1.5)
+        stop_event.set()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, request_shutdown)
+        except NotImplementedError:
+            pass
+
+    gw = ConnectGateway(allowlist)
+    await gw.start(socket_path)
+
+    async def parent_watchdog():
+        while not stop_event.is_set():
+            if os.getppid() != initial_ppid:
+                request_shutdown()
+                break
+            await asyncio.sleep(0.5)
+
+    wd_task = asyncio.create_task(parent_watchdog())
+    try:
+        await stop_event.wait()
+    finally:
+        wd_task.cancel()
+        await asyncio.gather(wd_task, return_exceptions=True)
+        await gw.close(socket_path)
+    return 0
+
+
+def main(argv=None) -> int:
+    args = sys.argv if argv is None else argv
+    if len(args) != 2 or not args[1]:
+        return 64
+    socket_path = args[1]
+    if os.path.lexists(socket_path):
+        return 69
+    if stat.S_ISFIFO(os.fstat(1).st_mode):
+        os.set_blocking(1, False)
+    initial_ppid = os.getppid()
+    _install_parent_death_signal(initial_ppid)
+    try:
+        allowlist = parse_allow(os.environ.get('ANTYX_ALLOW', ''))
+    except ValueError:
+        return 64
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        rc = loop.run_until_complete(_serve_forever(socket_path, allowlist, initial_ppid))
+    except (OSError, ValueError):
+        _unlink_socket_safe(socket_path)
+        rc = 69
+    finally:
+        _unlink_socket_safe(socket_path)
+        # Do NOT call shutdown_default_executor() which blocks on stuck getaddrinfo() threads.
+        loop.close()
+    # If daemon executor threads (e.g. blocked DNS) are still running, exit 0 cleanly right now.
+    if threading.active_count() > 1:
+        os._exit(rc)
+    return rc
+
+
+if __name__ == '__main__':
+    sys.exit(main())
