@@ -149,3 +149,4 @@ jobs:
         run: |
           ANTYX_TEST_LAUNCH=1 xvfb-run -a ctest --test-dir build -R '^launcher$' --output-on-failure
           xvfb-run -a /usr/bin/python3 -I -B tests/check_display.py build/offline_check
+          timeout 90s /usr/bin/python3 -I -B tests/test_linux_launcher.py -v

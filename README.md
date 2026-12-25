@@ -5,11 +5,17 @@
 
 ## Lancer une application graphique sous Linux
 
-Cliquez sur **Lancer en boîte**, choisissez une application et cliquez sur
+Dans **Lancer en boîte**, utilisez **Parcourir…** pour choisir un exécutable
+Linux natif (ELF) de confiance, par exemple `/usr/bin/xed` sur Mint. Cliquez sur
 **Démarrer**. La fenêtre apparaît sur un écran X11 séparé, sans réseau externe.
-Le lanceur affiche les applications compatibles installées parmi l’horloge
-(`xclock`), la calculatrice (`xcalc`), les yeux animés (`xeyes`) et l’éditeur
-(`xedit`). Une seule application est lancée à la fois.
+Les raccourcis pour `xclock`, `xcalc`, `xeyes` et `xedit` restent disponibles
+si ces programmes sont installés. Une seule session peut être active à la fois.
+
+Le binaire doit se trouver sous `/usr`, `/opt` ou dans votre dossier personnel.
+Hors de `/usr`, seul le fichier sélectionné est monté en lecture seule. Les
+applications qui dépendent de fichiers voisins, d’un service du bureau, d’un
+script de démarrage ou d’un accès Internet peuvent échouer. Les fichiers
+`.desktop` et les commandes avec arguments ne sont pas pris en charge.
 
 **La session est temporaire.** Les fichiers créés dans la boîte disparaissent
 quand on l’arrête. Utilisez **Arrêter** ou fermez le lanceur. N’y confiez pas
@@ -19,7 +25,7 @@ hôte. La boîte ne protège pas contre un hôte compromis.
 ![Lancement d’une horloge dans Antyx](docs/launcher.png)
 
 Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr, xwininfo et au
-moins une application prise en charge. Sous Mint, les paquets correspondants
+moins un exécutable graphique compatible. Sous Mint, les paquets correspondants
 incluent `bubblewrap`, `xserver-xephyr`, `x11-utils` et `x11-apps`.
 Le lancement échoue si le confinement ou l’écran ne peut pas être créé.
 Aucun programme n’est relancé directement sur l’hôte.

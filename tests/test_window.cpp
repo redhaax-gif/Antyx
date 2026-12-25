@@ -164,10 +164,41 @@ int main(int argc, char **argv)
 
     arbre->setCurrentItem(sonde);
     VERIFIER(selection(arbre, titre, sonde), "Sélection de Diagnostic Linux incorrecte");
+    // Vérifier qu'aucun chemin système/utilisateur n'est divulgué dans l'arbre ni dans Détails.
+    const QStringList cheminsInterdits{"/usr/bin/", "/home/", "/opt/", "/tmp/"};
+    for (int i = 0; i < arbre->topLevelItemCount(); ++i) {
+        auto *top = arbre->topLevelItem(i);
+        for (int c = 0; c < arbre->columnCount(); ++c) {
+            for (const auto &p : cheminsInterdits)
+                VERIFIER(!top->text(c).contains(p), "Chemin divulgué dans l'arbre");
+        }
+        for (int j = 0; j < top->childCount(); ++j) {
+            auto *ch = top->child(j);
+            for (int c = 0; c < arbre->columnCount(); ++c) {
+                for (const auto &p : cheminsInterdits)
+                    VERIFIER(!ch->text(c).contains(p), "Chemin divulgué dans un enfant de l'arbre");
+            }
+        }
+    }
     if (moteur->childCount() > 0) {
         auto *enfant = moteur->child(0);
+        const QString attenduId = enfant->data(0, Qt::UserRole).toString();
+        VERIFIER(!attenduId.isEmpty(), "Identifiant applicatif manquant sur l'enfant");
         arbre->setCurrentItem(enfant);
         VERIFIER(selection(arbre, titre, enfant), "Sélection d'une application Linux incorrecte");
+        // Présélection sans lancement automatique lors de l'ouverture du lanceur.
+        lancerBoite->trigger();
+        QApplication::processEvents();
+        auto *dlg = fenetre.findChild<QDialog *>("appDialog");
+        VERIFIER(dlg && dlg->isVisible(), "Dialogue lanceur non ouvert");
+        auto *statut = dlg->findChild<QLabel *>("appStatus");
+        auto *choix = dlg->findChild<QComboBox *>("appChoice");
+        VERIFIER(statut && statut->property("state").toString() == "idle",
+                 "Lancement automatique interdit à l'ouverture");
+        VERIFIER(choix && choix->currentData().toString() == attenduId,
+                 "Application sélectionnée non présélectionnée dans le lanceur");
+        VERIFIER(dlg->close(), "Fermeture du lanceur échouée");
+        QApplication::processEvents();
     }
 #elif defined(Q_OS_WIN)
     VERIFIER(lancerBoite->isEnabled(), "Lancer en boîte indisponible sous Windows");

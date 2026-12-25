@@ -314,10 +314,11 @@ private:
         const bool hasXwininfo = QFileInfo(QStringLiteral("/usr/bin/xwininfo")).isExecutable();
         const bool engineReady = hasBwrap && hasPy && hasXephyr && hasXwininfo;
         const bool sessionRunning = (liveSessionState_ == QStringLiteral("running"));
+        const bool sessionStarting = (liveSessionState_ == QStringLiteral("starting"));
         const QString sessionHuman = humanSessionState(liveSessionState_);
         const QString engineState = engineReady ? sessionHuman : QStringLiteral("Prérequis manquants");
         const QString engineDetail = engineReady
-            ? QStringLiteral("Session : %1 (écran privé)").arg(sessionHuman)
+            ? QStringLiteral("Session temporaire : %1 (écran privé)").arg(sessionHuman)
             : QStringLiteral("Bubblewrap, Python 3, Xephyr et xwininfo requis");
         auto* engine = addTopItem(QStringLiteral("Boîte graphique Linux"), QStringLiteral("Moteur"),
             engineState, sessionRunning ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"),
@@ -341,15 +342,27 @@ private:
             if (!QFileInfo(bin).isExecutable()) continue;
             ++installedCount;
             const bool isRunningThis = (liveAppId_ == id && sessionRunning);
-            const bool isStartingThis = (liveAppId_ == id && liveSessionState_ == QStringLiteral("starting"));
+            const bool isStartingThis = (liveAppId_ == id && sessionStarting);
             const QString st = isRunningThis ? QStringLiteral("En cours")
                 : (isStartingThis ? QStringLiteral("Démarrage") : QStringLiteral("Installée"));
             auto* child = new QTreeWidgetItem(engine, {QString::fromUtf8(app.label),
                 QStringLiteral("Application"), st,
-                isRunningThis ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"), bin});
+                isRunningThis ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"),
+                QStringLiteral("Écran privé (session temporaire)")});
             child->setData(0, Qt::UserRole, id);
             child->setIcon(0, app.isClock ? clockIcon_ : winIcon_);
             child->setIcon(2, isRunningThis ? greenDot_ : grayDot_);
+        }
+        if (liveAppId_ == QString::fromLatin1(AppLauncherDialog::kCustomAppKey)
+            && (sessionRunning || sessionStarting)) {
+            auto* customChild = new QTreeWidgetItem(engine, {
+                QStringLiteral("Exécutable externe"),
+                QStringLiteral("Application externe"),
+                sessionRunning ? QStringLiteral("En cours") : QStringLiteral("Démarrage"),
+                sessionRunning ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"),
+                QStringLiteral("Montage lecture seule (session temporaire)")});
+            customChild->setIcon(0, winIcon_);
+            customChild->setIcon(2, sessionRunning ? greenDot_ : grayDot_);
         }
         engine->setExpanded(true);
 
@@ -420,18 +433,20 @@ private:
 
         connect(launchBoxAct_, &QAction::triggered, this, [this] {
 #if defined(Q_OS_LINUX)
+            QString selectedId;
+            if (auto* cur = boxes_->currentItem(); cur && cur->parent() != nullptr) {
+                selectedId = cur->data(0, Qt::UserRole).toString();
+            }
             if (!appDialog_) {
                 appDialog_ = new AppLauncherDialog(this);
                 appDialog_->setStateObserver([this](const QString& appId, const QString& state) {
+                    if (liveAppId_ == appId && liveSessionState_ == state) return;
                     liveAppId_ = appId;
                     liveSessionState_ = state;
                     refreshRealState();
                 });
             }
-            if (auto* cur = boxes_->currentItem(); cur && cur->parent() != nullptr) {
-                const QString selectedId = cur->data(0, Qt::UserRole).toString();
-                if (!selectedId.isEmpty()) appDialog_->preselectApp(selectedId);
-            }
+            if (!selectedId.isEmpty()) appDialog_->preselectApp(selectedId);
             appDialog_->show();
             appDialog_->raise();
             appDialog_->activateWindow();

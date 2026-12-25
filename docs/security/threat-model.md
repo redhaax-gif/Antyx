@@ -50,7 +50,10 @@ Ce test ne qualifie ni un VPN, ni le trafic d’un programme quelconque.
 
 ## Lanceur graphique Linux
 
-Le processus de contrôle accepte quatre identifiants. Il démarre Xephyr sur
+Le processus de contrôle accepte quatre raccourcis ou le chemin d’un binaire
+ELF choisi par l’utilisateur. Le chemin est connu de l’hôte. Pour un binaire
+du dossier personnel ou de `/opt`, le lanceur partage uniquement ce fichier
+en lecture seule sous un chemin fixe. Il démarre Xephyr sur
 l’hôte avec une autorisation aléatoire propre à la session et désactive l’écoute
 TCP. Le client reçoit uniquement la socket du serveur imbriqué et sa propre
 autorisation. Son répertoire personnel est temporaire. Les bibliothèques et
@@ -64,3 +67,10 @@ une sonde à l’application pour vérifier les espaces réseau, le résolveur e
 l’absence de fichiers témoins. Il ne mesure pas toutes les communications de
 chaque application. Les utilitaires de texte ne sont pas inclus dans le binaire
 de production.
+
+L’application voit encore des caractéristiques de la machine, notamment le
+noyau, des informations de `/proc`, les bibliothèques et les polices sous
+`/usr`. Elle reçoit les frappes destinées à sa fenêtre. Les tests de séparation
+ne garantissent ni l’anonymat ni la résistance à un programme malveillant.
+La fermeture de la boîte ne garantit pas l’effacement sécurisé sur le système
+hôte. Les propriétés de ce lanceur ne s’appliquent pas aux boîtes Sandboxie.
