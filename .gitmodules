@@ -1,0 +1,4 @@
+[submodule "sandboxie"]
+	path = engines/windows/Sandboxie
+	url = https://github.com/sandboxie-plus/Sandboxie.git
+	shallow = true
