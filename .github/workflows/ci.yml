@@ -129,7 +129,7 @@ jobs:
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DANTYX_NETWORK_TEST=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - run: cmake --build build --config Release --parallel 2
       - run: ctest --test-dir build -C Release --output-on-failure --timeout 30
       - name: Tester le diagnostic réel depuis la fenêtre Linux
@@ -137,7 +137,7 @@ jobs:
         env:
           ANTYX_TEST_LINUX: '1'
         run: |
-          if ! ctest --test-dir build -C Release --output-on-failure --timeout 40 > "$RUNNER_TEMP/qt.log" 2>&1; then
+          if ! ctest --test-dir build -C Release -R "^window$" --output-on-failure --timeout 40 > "$RUNNER_TEMP/qt.log" 2>&1; then
             cat "$RUNNER_TEMP/qt.log"
             reason=$(grep -E 'Échec|Failed|Error' "$RUNNER_TEMP/qt.log" | head -2 | tr '\n' ' ' | cut -c1-350 || true)
             echo "::error::Diagnostic Qt — ${reason:-test interrompu}"

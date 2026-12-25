@@ -3,14 +3,33 @@
 
 **Antyx** est un projet libre, ouvert et gratuit d'isolation d'applications, distribué sous licence **GNU GPL v3.0** (voir [LICENSE](LICENSE)).
 
-## Interface Qt 6 · aperçu interactif
+## Boîte hors ligne sous Linux
 
-**Boîtes simulées, diagnostic Linux réel.** Explorez les processus fictifs, filtrez l’arborescence et créez ou
-supprimez des boîtes en mémoire. Les changements disparaissent à la fermeture.
-Les commandes d’exécution et d’arrêt sont désactivées. Cette fenêtre ne protège pas
-les applications de votre ordinateur.
+Ouvrez **Outils → Boîte hors ligne**, choisissez un outil, saisissez quelques
+lignes et cliquez sur **Exécuter**. Les trois utilitaires système s’exécutent
+réellement sous Bubblewrap. Le texte est transmis sur l’entrée standard.
 
-![Fenêtre de démonstration Antyx sous Linux Mint](docs/interface.png)
+| Outil | Effet |
+|---|---|
+| `sort` | Trie les lignes par octets (locale C). |
+| `wc -w` | Compte les mots. |
+| `uniq` | Supprime les répétitions de lignes consécutives. |
+
+Chaque exécution dispose de son propre réseau et de son propre dossier temporaire.
+Les champs sont vidés à la fermeture de la boîte. Le journal ne reçoit pas leur contenu.
+Limites par traitement : 256 Kio en entrée et en sortie, dix secondes. Si Bubblewrap
+manque ou échoue, Antyx ne relance pas l’outil directement sur l’hôte.
+
+L’arborescence principale reste une simulation. Les actions de lancement libre
+et d’arrêt des applications de cette liste sont désactivées.
+
+![Interface Antyx sous Linux Mint](docs/interface.png)
+
+## Windows
+
+**Outils → Diagnostic Sandboxie** interroge le service et le pilote locaux en lecture
+seule. Aucune installation ni isolation Windows n'est effectuée. La [référence aux
+sources de Sandboxie](engines/windows/README.md) reste optionnelle.
 
 ### Compiler l’interface
 
@@ -24,7 +43,10 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 Démarrez `./build/antyx` sous Linux ou `build\Release\antyx.exe` avec Visual Studio.
-Le moteur Windows fondé sur Sandboxie et les composants Rust sont prévus.
+Sous Linux, les tests de la boîte nécessitent Bubblewrap et les trois utilitaires.
+Pour compiler également le contrôle réseau en Rust 1.74+, ajoutez
+`-DANTYX_NETWORK_TEST=ON` à la commande de configuration CMake.
+
 ### Vérifier l’isolation de la machine
 
 Sous Linux, ouvrez **Outils → Tester l’isolation Linux**. Le résultat apparaît

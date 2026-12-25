@@ -35,7 +35,7 @@ Principes non négociables :
 
 ### Lot 4 — Intégration Rust et interface Qt6
 - Introduction des modules Rust (parsing de profils, politiques d'isolation, vérifications).
-- Aperçu Qt en simulation disponible. Le menu Outils exécute le diagnostic Linux à sept contrôles. Le lancement d’applications reste désactivé. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
+- Aperçu Qt en simulation disponible. Le menu Outils exécute le diagnostic Linux à sept contrôles. La boîte hors ligne lance trois outils fixes. Le lancement libre reste désactivé. Le test de fenêtre vérifie les interactions en mémoire et le verrouillage des actions système.
 
 ### Lot 5 — Durcissement et distribution
 - Audits de sécurité, tests de régression multiplateformes et paquets gratuits pour Linux Mint et Windows.
@@ -53,3 +53,11 @@ Principes non négociables :
 - **Lots suivants** : utilisation de **branches courtes** et **validation obligatoire avant fusion**.
 - **Économie disque** : supprimer les dossiers et fichiers temporaires de compilation après vérification locale. Ne conserver aucun gros artefact dans le dépôt ni dans la CI.
 - **Priorité CI distante** : privilégier la CI distante séquentielle (Linux puis Windows) pour la validation multiplateforme complète et limiter la charge locale à des vérifications ciblées (un build ou test à la fois).
+
+
+## État de la boîte hors ligne
+
+- Linux : trois utilitaires réels et une sonde Rust de vérification du réseau.
+- Windows : version amont référencée et diagnostic local des composants Sandboxie.
+- Reste à réaliser : intégration du pilote Windows, profils applicatifs, VPN et DNS
+  pour les usages connectés. La boîte hors ligne ne fournit aucune connexion VPN.

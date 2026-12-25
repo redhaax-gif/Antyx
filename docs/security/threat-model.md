@@ -33,3 +33,17 @@ une socket Unix témoin. Il ne lit pas le cookie du bureau réel.
 L’état IsViewable établit que la fenêtre est affichable sur le serveur virtuel.
 Il ne vérifie ni les pixels rendus ni la sûreté d’une future intégration au
 bureau réel. Aucun accès au presse-papiers, au GPU ou à Wayland n’est requis.
+
+## Boîte de traitement de texte
+
+Le texte fourni est non fiable. Le programme hôte Qt lui donne accès aux seuls
+outils fixés par le code, par entrée standard. Le traitement ne passe pas par un
+interpréteur de commandes. La fenêtre Qt elle-même, le presse-papiers du bureau,
+les composants système et le contenu système monté en lecture seule restent
+dans le périmètre de confiance. Fermer vide les champs, sans garantie
+d’effacement physique de la mémoire.
+
+Le test Rust partage le préfixe Bubblewrap des outils. Il refuse le réseau de
+l’hôte et vérifie que seule la boucle locale est visible et que les chemins
+usuels du résolveur sont absents. Aucune requête DNS externe n’est émise.
+Ce test ne qualifie ni un VPN, ni le trafic d’un programme quelconque.

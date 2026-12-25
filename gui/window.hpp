@@ -4,6 +4,8 @@
 #include <QtWidgets>
 
 #include "diagnostic.hpp"
+#include "offline_box.hpp"
+#include "sandboxie_diag.hpp"
 
 class AntyxWindow : public QMainWindow {
 public:
@@ -25,6 +27,10 @@ public:
 protected:
     void closeEvent(QCloseEvent* e) override {
         diag_.stop();
+        if (offlineDialog_) {
+            offlineDialog_->stopExecution(false, true);
+            offlineDialog_->close();
+        }
         QMainWindow::closeEvent(e);
     }
 
@@ -37,6 +43,9 @@ private:
     QLabel *detailDisplay_ = nullptr, *detailHome_ = nullptr, *countsLabel_ = nullptr;
     QAction *newBoxAct_ = nullptr, *deleteBoxAct_ = nullptr, *runAct_ = nullptr, *stopAct_ = nullptr;
     QAction* isolationCheckAct_ = nullptr;
+    QAction* offlineBoxAct_ = nullptr;
+    QAction* sandboxieStatusAct_ = nullptr;
+    OfflineBoxDialog* offlineDialog_ = nullptr;
     QIcon cubeIcon_, winIcon_, clockIcon_, greenDot_, grayDot_;
     LinuxIsolationDiagnostic diag_{this};
 
@@ -127,11 +136,22 @@ private:
 #if defined(Q_OS_LINUX)
         const bool linuxDiagAvail = true;
         const QString diagTip = QStringLiteral("Exécuter le diagnostic d'isolation Linux en arrière-plan.");
+        const QString offlineTip = QStringLiteral("Ouvrir la boîte hors ligne confinée (sort, wc, uniq sur texte).");
 #else
         const bool linuxDiagAvail = false;
         const QString diagTip = QStringLiteral("Disponible uniquement sous Linux.");
+        const QString offlineTip = QStringLiteral("Disponible uniquement sous Linux.");
 #endif
         isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
+        offlineBoxAct_ = mkAct("offlineBox", QStringLiteral("Boîte hors ligne"), offlineTip, linuxDiagAvail);
+#if defined(Q_OS_WIN)
+        const bool winDiagAvail = true;
+        const QString sbieTip = QStringLiteral("Vérifier en lecture seule l'état des services Sandboxie (SbieSvc / SbieDrv).");
+#else
+        const bool winDiagAvail = false;
+        const QString sbieTip = QStringLiteral("Disponible uniquement sous Windows.");
+#endif
+        sandboxieStatusAct_ = mkAct("sandboxieStatus", QStringLiteral("Diagnostic Sandboxie"), sbieTip, winDiagAvail);
 
         menuBar()->addMenu(QStringLiteral("Fichier"))->addAction(QStringLiteral("Quitter"), this, &QWidget::close);
         auto* boxMenu = menuBar()->addMenu(QStringLiteral("Boîtes"));
@@ -142,12 +162,14 @@ private:
         viewMenu->addAction(QStringLiteral("Tout déplier"), this, [this] { boxes_->expandAll(); });
         viewMenu->addAction(QStringLiteral("Tout replier"), this, [this] { boxes_->collapseAll(); });
         auto* toolsMenu = menuBar()->addMenu(QStringLiteral("Outils"));
+        toolsMenu->addAction(offlineBoxAct_);
         toolsMenu->addAction(isolationCheckAct_);
+        toolsMenu->addAction(sandboxieStatusAct_);
         toolsMenu->addSeparator();
         toolsMenu->addAction(QStringLiteral("Effacer le journal"), this, [this] { journal_->clear(); });
         menuBar()->addMenu(QStringLiteral("Aide"))->addAction(QStringLiteral("À propos d'Antyx"), this, [this] {
             QMessageBox::information(this, QStringLiteral("À propos d'Antyx"),
-                QStringLiteral("Antyx — Aperçu d'interface en mode Simulation pour les boîtes.\nLe diagnostic d'isolation Linux réel est limité à la sonde fixe intégrée."));
+                QStringLiteral("Antyx — Aperçu d'interface en mode Simulation pour les boîtes.\nLe diagnostic Linux et la boîte hors ligne (sort, wc, uniq) utilisent un confinement bwrap fixe."));
         });
 
         auto* tb = addToolBar(QStringLiteral("Actions"));
@@ -156,6 +178,8 @@ private:
         tb->addActions({newBoxAct_, runAct_, stopAct_});
         tb->addSeparator();
         tb->addAction(deleteBoxAct_);
+        tb->addSeparator();
+        tb->addAction(offlineBoxAct_);
         auto* spacer = new QWidget(tb);
         spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         spacer->setStyleSheet(QStringLiteral("background: transparent;"));
@@ -298,6 +322,18 @@ private:
                 applyFilter(search_->text());
                 updateStatusCounts();
             }
+        });
+        connect(offlineBoxAct_, &QAction::triggered, this, [this] {
+            if (!offlineDialog_) {
+                offlineDialog_ = new OfflineBoxDialog(this);
+            }
+            offlineDialog_->show();
+            offlineDialog_->raise();
+            offlineDialog_->activateWindow();
+        });
+        connect(sandboxieStatusAct_, &QAction::triggered, this, [this] {
+            tabs_->setCurrentWidget(journal_);
+            journal_->appendPlainText(antyx::querySandboxieReadOnlyStatus());
         });
         connect(isolationCheckAct_, &QAction::triggered, this, [this] {
             if (diag_.isRunning()) return;
