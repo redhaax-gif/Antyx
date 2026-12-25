@@ -22,9 +22,9 @@ quand on l’arrête. Utilisez **Arrêter** ou fermez le lanceur. N’y confiez 
 de données sensibles. Le processus Qt et le serveur Xephyr utilisent le bureau
 hôte. La boîte ne protège pas contre un hôte compromis.
 
-### Autoriser un site dans Firefox sur Mint
+### Autoriser des destinations sur Mint
 
-1. Dans **Lancer en boîte**, choisissez **Firefox (navigateur)** et la taille de l’écran.
+1. Pour essayer dans **Lancer en boîte**, choisissez **Firefox (navigateur)** et la taille de l’écran.
    Antyx reconnaît le binaire natif `/usr/lib/firefox/firefox` de Mint, y compris
    si vous sélectionnez le raccourci `/usr/bin/firefox`. Les éditions Snap et
    Flatpak ne sont pas couvertes.
@@ -44,7 +44,9 @@ le DNS de l’hôte et son adresse IP publique reste visible. Aucun port entrant
 n’est publié. Les réponses aux connexions permises peuvent contenir des données
 sensibles ou malveillantes. Le relais ne déchiffre pas les échanges et ne peut
 pas distinguer deux sites servis dans le même tunnel. Ce mode expérimental
-ne fournit ni anonymat ni VPN. Les autres applications Linux restent hors ligne.
+ne fournit ni anonymat ni VPN. Avec **Parcourir…**, un autre exécutable graphique natif peut aussi utiliser
+le filtre si son client HTTP respecte les variables de proxy HTTPS. Il ne dispose
+d’aucun accès direct. Les quatre raccourcis X11 restent hors ligne.
 Voir [le périmètre et les tests](docs/security/network.md).
 
 Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr, xwininfo et au

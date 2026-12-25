@@ -11,7 +11,7 @@ permet de rapprocher les décisions de la consommation réseau.
 
 Antyx réunit les règles et les observations dans le lanceur. La règle par défaut
 refuse les connexions. La seule exception disponible sur Mint associe une session
-Firefox à une liste de noms. Il n’existe aucun chemin de sortie directe en cas
+Firefox ou un exécutable sélectionné manuellement à une liste de noms. Il n’existe aucun chemin de sortie directe en cas
 d’échec du relais. Le journal garde au plus 64 lignes de domaines. Pour un domaine,
 on voit la dernière décision et les volumes cumulés. Le compteur de noms bloqués
 est plafonné à 256. Les octets correspondent aux données du tunnel, sans les
@@ -23,7 +23,12 @@ une tentative directe dans la boîte ne figure pas nécessairement dans le journ
 - Bubblewrap crée un espace réseau séparé. Seule la boucle locale y est disponible.
   En mode filtré, un adaptateur local y reçoit les demandes de Firefox et les
   transmet sur une socket Unix dédiée. Le profil temporaire contient les réglages
-  du proxy. Un programme qui les ignore reste dans le réseau isolé.
+  du proxy. Pour un autre exécutable, le lanceur vérifie que le chemin visé
+  par la règle est celui de la sélection courante. L’adaptateur définit
+  `https_proxy`, `HTTPS_PROXY`, `http_proxy` et `HTTP_PROXY` dans le processus
+  de la boîte. Le relais refuse le HTTP ordinaire. Un programme qui ignore ces
+  variables reste dans le réseau isolé, sans route directe vers Internet.
+  Les processus enfants ont accès au même relais dans cette boîte.
 - Le relais sur l’hôte valide la méthode CONNECT, le nom exact et le port 443
   avant de demander une résolution IPv4 absolue. Il refuse les résultats privés,
   spéciaux ou mixtes, puis se connecte à une adresse numérique validée.
@@ -43,7 +48,7 @@ une tentative directe dans la boîte ne figure pas nécessairement dans le journ
 
 ## Reproduire les essais
 
-Depuis la racine, avec les dépendances Linux du README, Xvfb et xauth installés,
+Depuis la racine, avec les dépendances Linux du README, g++, Xvfb et xauth installés,
 exécuter ces commandes. Les tests automatisés ne demandent pas de site public.
 
 ```sh

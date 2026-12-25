@@ -1,6 +1,8 @@
 """Loopback adapter inside Bubblewrap. The policy runs outside this namespace."""
 import asyncio
 import json
+import os
+import sys
 from pathlib import Path
 
 SOCKET = '/run/antyx/connect'
@@ -39,6 +41,18 @@ async def main():
     server = await asyncio.start_server(relay, '127.0.0.1', 0)
     async with server:
         port = server.sockets[0].getsockname()[1]
+        if len(sys.argv) == 2:
+            # Only the sandbox path, never the original path of a private binary.
+            target = sys.argv[1]
+            if target != '/run/antyx/target' and not target.startswith('/usr/'):
+                return 69
+            proxy = f'http://127.0.0.1:{port}'
+            env = dict(os.environ, HTTPS_PROXY=proxy, https_proxy=proxy,
+                       HTTP_PROXY=proxy, http_proxy=proxy)
+            app = await asyncio.create_subprocess_exec(target, env=env)
+            return await app.wait()
+        if len(sys.argv) != 1:
+            return 69
         profile = Path.home() / 'profile'
         profile.mkdir(mode=0o700)
         settings = {

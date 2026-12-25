@@ -201,7 +201,7 @@ public:
         netModeCombo_ = new QComboBox(this);
         netModeCombo_->setObjectName(QStringLiteral("appNetworkMode"));
         netModeCombo_->addItem(QStringLiteral("Réseau coupé"), QStringLiteral("offline"));
-        netModeCombo_->addItem(QStringLiteral("Firefox : domaines HTTPS (443)"), QStringLiteral("allowlist"));
+        netModeCombo_->addItem(QStringLiteral("Domaines HTTPS autorisés (443)"), QStringLiteral("allowlist"));
         optRow->addWidget(screenLbl);
         optRow->addWidget(screenCombo_);
         optRow->addWidget(netLbl);
@@ -322,7 +322,7 @@ public:
             updateControls();
         });
         connect(reviewRulesBtn_, &QPushButton::clicked, this, [this] {
-            if (active_ || !isFirefoxSelected()) return;
+            if (active_ || !isNetworkCapableSelected()) return;
             const int allowIdx = netModeCombo_->findData(QStringLiteral("allowlist"));
             if (allowIdx >= 0 && netModeCombo_->currentIndex() != allowIdx) {
                 netModeCombo_->setCurrentIndex(allowIdx);
@@ -460,6 +460,8 @@ public:
             return false;
         }
         if (const int existing = appChoice_->findData(canon); existing >= 0) {
+            clearSessionAuthorizations();
+            clearNetLog();
             appChoice_->setCurrentIndex(existing);
             setStatus("idle", QStringLiteral("Prêt — réseau coupé par défaut, session temporaire."));
             updateControls();
@@ -473,6 +475,8 @@ public:
                 break;
             }
         }
+        clearSessionAuthorizations();
+        clearNetLog();
         if (customIdx >= 0) {
             appChoice_->setItemText(customIdx, label);
             appChoice_->setItemData(customIdx, canon, Qt::UserRole);
@@ -482,13 +486,13 @@ public:
             appChoice_->setItemData(customIdx, true, Qt::UserRole + 1);
         }
         appChoice_->setCurrentIndex(customIdx);
-        setStatus("idle", QStringLiteral("Prêt — exécutable sélectionné (réseau coupé, session temporaire)."));
+        setStatus("idle", QStringLiteral("Prêt — exécutable sélectionné (réseau coupé par défaut, session temporaire)."));
         updateControls();
         return true;
     }
 
     bool addAllowedDomain(const QString& rawDomain) {
-        if (active_ || !isFirefoxSelected() || netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
+        if (active_ || !isNetworkCapableSelected() || netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
             return false;
         }
         QString norm;
@@ -514,7 +518,7 @@ public:
     }
 
     bool editSelectedDomain(const QString& rawDomain) {
-        if (active_ || !isFirefoxSelected() || netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
+        if (active_ || !isNetworkCapableSelected() || netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
             return false;
         }
         const int row = allowList_->currentRow();
@@ -664,6 +668,16 @@ private:
         return appChoice_ && isFirefoxCanonical(appChoice_->currentData().toString());
     }
 
+    bool isCustomElfSelected() const {
+        if (!appChoice_) return false;
+        const QString data = appChoice_->currentData().toString();
+        return data.startsWith(QLatin1Char('/')) && !isFirefoxCanonical(data);
+    }
+
+    bool isNetworkCapableSelected() const {
+        return isFirefoxSelected() || isCustomElfSelected();
+    }
+
     void clearSessionAuthorizations() {
         if (allowList_) allowList_->clear();
         if (domainInput_) domainInput_->clear();
@@ -719,15 +733,17 @@ private:
 #if defined(Q_OS_LINUX)
         const bool hasChoice = appChoice_->count() > 0;
         const bool isFf = isFirefoxSelected();
-        if (!isFf && !active_ && netModeCombo_->currentIndex() != 0) {
+        const bool isCustom = isCustomElfSelected();
+        const bool netCapable = isFf || isCustom;
+        if (!netCapable && !active_ && netModeCombo_->currentIndex() != 0) {
             netModeCombo_->setCurrentIndex(0);
         }
-        const bool allowMode = isFf && (netModeCombo_->currentData().toString() == QStringLiteral("allowlist"));
+        const bool allowMode = netCapable && (netModeCombo_->currentData().toString() == QStringLiteral("allowlist"));
 
         appChoice_->setEnabled(hasChoice && !active_);
         browseBtn_->setEnabled(!active_);
         screenCombo_->setEnabled(!active_);
-        netModeCombo_->setEnabled(isFf && !active_);
+        netModeCombo_->setEnabled(netCapable && !active_);
         allowBox_->setVisible(allowMode);
         const bool hasRow = allowList_->currentRow() >= 0;
         domainInput_->setEnabled(allowMode && !active_);
@@ -736,8 +752,8 @@ private:
         domainRemoveBtn_->setEnabled(allowMode && !active_ && hasRow);
         domainClearBtn_->setEnabled(allowMode && !active_ && allowList_->count() > 0);
         allowList_->setEnabled(allowMode && !active_);
-        reviewRulesBtn_->setVisible(isFf);
-        reviewRulesBtn_->setEnabled(isFf && !active_);
+        reviewRulesBtn_->setVisible(netCapable);
+        reviewRulesBtn_->setEnabled(netCapable && !active_);
 
         startBtn_->setEnabled(hasChoice && !active_);
         stopBtn_->setEnabled(active_ && !stopping_);
@@ -746,7 +762,12 @@ private:
         if (netStatsLabel_) netStatsLabel_->setVisible(showNetViz);
         if (netGraph_) netGraph_->setVisible(showNetViz);
 
-        if (allowMode) {
+        if (allowMode && isCustom) {
+            netSummary_->setText(QStringLiteral(
+                "Proxy HTTPS compatible requis • aucun accès direct • DNS hôte et IP publique visibles • "
+                "TCP 443 filtré par nom CONNECT, sans inspection de contenu • Entrées externes bloquées, réponses permises (%1/%2). Réinitialisé après arrêt.")
+                .arg(allowList_->count()).arg(kMaxAllowedDomains));
+        } else if (allowMode) {
             netSummary_->setText(QStringLiteral(
                 "DNS hôte et IP publique visibles • TCP 443 filtré par nom CONNECT, sans inspection de contenu • "
                 "Entrées externes bloquées, réponses permises (%1/%2). Réinitialisé après arrêt.")
@@ -1001,7 +1022,8 @@ private:
         }
 
         QStringList allowDomains;
-        const bool allowMode = isFirefoxCanonical(launchArg)
+        const bool isCustomProxyTarget = !isSupportedAppId(selected) && !isFirefoxCanonical(launchArg);
+        const bool allowMode = !isSupportedAppId(selected)
             && netModeCombo_->currentData().toString() == QStringLiteral("allowlist");
         if (allowMode) {
             if (allowList_->count() < 1 || allowList_->count() > kMaxAllowedDomains) {
@@ -1047,9 +1069,13 @@ private:
 
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.remove(QStringLiteral("ANTYX_ALLOW"));
+        env.remove(QStringLiteral("ANTYX_PROXY_APP"));
         env.insert(QStringLiteral("ANTYX_SCREEN"), screenVal);
         if (!allowDomains.isEmpty()) {
             env.insert(QStringLiteral("ANTYX_ALLOW"), allowDomains.join(QLatin1Char(',')));
+            if (isCustomProxyTarget) {
+                env.insert(QStringLiteral("ANTYX_PROXY_APP"), launchArg);
+            }
         }
         proc_->setProcessEnvironment(env);
         proc_->setStandardInputFile(QProcess::nullDevice());

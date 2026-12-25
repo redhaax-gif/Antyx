@@ -380,11 +380,16 @@ private:
         }
         if (liveAppId_ == QString::fromLatin1(AppLauncherDialog::kCustomAppKey)
             && (sessionRunning || sessionStarting)) {
+            const QString customNet = !sessionRunning
+                ? QStringLiteral("Hors ligne")
+                : (liveAllowedDomains_ > 0
+                    ? QStringLiteral("HTTPS 443 (%1 dom.)").arg(liveAllowedDomains_)
+                    : QStringLiteral("Coupé"));
             auto* customChild = new QTreeWidgetItem(engine, {
                 QStringLiteral("Exécutable externe"),
                 QStringLiteral("Application externe"),
                 sessionRunning ? QStringLiteral("En cours") : QStringLiteral("Démarrage"),
-                sessionRunning ? QStringLiteral("Coupé") : QStringLiteral("Hors ligne"),
+                customNet,
                 QStringLiteral("Montage lecture seule (session temporaire)")});
             customChild->setIcon(0, winIcon_);
             customChild->setIcon(2, sessionRunning ? greenDot_ : grayDot_);

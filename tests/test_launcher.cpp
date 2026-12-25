@@ -224,6 +224,32 @@ int main(int argc, char **argv)
             EXIGER(etat() == "idle" && demarrer->isEnabled());
             EXIGER(choix->currentData().toString() == validElf);
             EXIGER(!choix->currentText().contains("/usr/"));
+            // Défaut toujours hors ligne, mais mode allowlist opt-in disponible pour ELF personnalisé.
+            EXIGER(modeReseau->isEnabled() && modeReseau->currentData().toString() == "offline");
+            modeReseau->setCurrentIndex(modeReseau->findData("allowlist"));
+            QApplication::processEvents();
+            auto *netSummary = dialogue->findChild<QLabel *>("appNetSummary");
+            EXIGER(netSummary && netSummary->text().contains("Proxy HTTPS compatible requis")
+                   && netSummary->text().contains("aucun accès direct"));
+            EXIGER(appDlg->addAllowedDomain("example.org"));
+            EXIGER(allowList->count() == 1 && netLog->toPlainText().isEmpty());
+
+            // Changer de binaire sur le MÊME emplacement personnalisé doit effacer les autorisations.
+            const QString secondElf = QFileInfo("/usr/bin/false").canonicalFilePath();
+            const QString nextBin = (!secondElf.isEmpty() && QFileInfo(secondElf).isExecutable())
+                ? QStringLiteral("/usr/bin/false")
+                : QStringLiteral("/usr/bin/true");
+            EXIGER(appDlg->selectCustomBinary(nextBin));
+            QApplication::processEvents();
+            EXIGER(allowList->count() == 0 && modeReseau->currentData().toString() == "offline");
+
+            // Retour sur un raccourci intégré : strictement hors ligne.
+            if (const int idxClock = choix->findData("xclock"); idxClock >= 0) {
+                choix->setCurrentIndex(idxClock);
+                QApplication::processEvents();
+                EXIGER(!modeReseau->isEnabled() && modeReseau->currentData().toString() == "offline");
+            }
+
             // Aucune divulgation du chemin dans l'arbre ou le journal de la fenêtre principale.
             auto *arbre = fenetre.findChild<QTreeWidget *>("boxes");
             auto *journal = fenetre.findChild<QPlainTextEdit *>("journal");

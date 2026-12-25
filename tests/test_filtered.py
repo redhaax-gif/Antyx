@@ -7,7 +7,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pwd
+import re
 import select
+import shutil
 import socket
 import subprocess as sp
 import sys
@@ -112,17 +115,111 @@ asyncio.run(main())
 """
 
 
+CUSTOM_ELF_CPP = r"""
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+static std::string getenv_str(const char* k) {
+    const char* v = std::getenv(k);
+    return v ? std::string(v) : std::string();
+}
+
+static std::string json_escape(const std::string& s) {
+    std::string out;
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { out.push_back('\\'); out.push_back(static_cast<char>(c)); }
+        else if (c == '\r') out += "\\r";
+        else if (c == '\n') out += "\\n";
+        else if (c >= 0x20 && c < 0x7f) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+int main() {
+    const std::string p1 = getenv_str("HTTPS_PROXY");
+    const std::string p2 = getenv_str("https_proxy");
+    const std::string p3 = getenv_str("HTTP_PROXY");
+    const std::string p4 = getenv_str("http_proxy");
+
+    char nsbuf[128] = {};
+    ssize_t n = readlink("/proc/self/ns/net", nsbuf, sizeof(nsbuf) - 1);
+    std::string netns = (n > 0) ? std::string(nsbuf, static_cast<size_t>(n)) : "";
+    bool resolv_exists = (access("/etc/resolv.conf", F_OK) == 0);
+
+    bool direct_ok = false;
+    int ds = socket(AF_INET, SOCK_STREAM, 0);
+    if (ds >= 0) {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(443);
+        inet_pton(AF_INET, "192.0.2.1", &addr.sin_addr);
+        if (connect(ds, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+            direct_ok = true;
+        }
+        close(ds);
+    }
+
+    std::string proxy_resp;
+    const std::string prefix = "http://127.0.0.1:";
+    if (p1.rfind(prefix, 0) == 0) {
+        int port = std::atoi(p1.substr(prefix.size()).c_str());
+        if (port > 0 && port < 65536) {
+            int ps = socket(AF_INET, SOCK_STREAM, 0);
+            if (ps >= 0) {
+                sockaddr_in paddr{};
+                paddr.sin_family = AF_INET;
+                paddr.sin_port = htons(static_cast<uint16_t>(port));
+                inet_pton(AF_INET, "127.0.0.1", &paddr.sin_addr);
+                if (connect(ps, reinterpret_cast<sockaddr*>(&paddr), sizeof(paddr)) == 0) {
+                    const char* req =
+                        "CONNECT forbidden.example.net:443 HTTP/1.1\r\n"
+                        "Host: forbidden.example.net:443\r\n\r\n";
+                    if (send(ps, req, std::strlen(req), 0) > 0) {
+                        char rbuf[1024] = {};
+                        ssize_t r = recv(ps, rbuf, sizeof(rbuf) - 1, 0);
+                        if (r > 0) proxy_resp.assign(rbuf, static_cast<size_t>(r));
+                    }
+                }
+                close(ps);
+            }
+        }
+    }
+
+    std::printf(
+        "{\"HTTPS_PROXY\":\"%s\",\"https_proxy\":\"%s\",\"HTTP_PROXY\":\"%s\",\"http_proxy\":\"%s\","
+        "\"netns\":\"%s\",\"resolv_exists\":%s,\"direct_external_ok\":%s,\"proxy_resp\":\"%s\"}\n",
+        json_escape(p1).c_str(), json_escape(p2).c_str(),
+        json_escape(p3).c_str(), json_escape(p4).c_str(),
+        json_escape(netns).c_str(),
+        resolv_exists ? "true" : "false",
+        direct_ok ? "true" : "false",
+        json_escape(proxy_resp).c_str());
+    std::fflush(stdout);
+    return 0;
+}
+"""
+
+
 class FilteredIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.launcher = load_launcher()
         self.assertTrue(os.environ.get('DISPLAY'), 'DISPLAY requis (lancer via xvfb-run -a)')
 
     def test_filtered_command_and_launcher_refusals(self):
-        # filtered_command refuses non-Firefox targets
+        # filtered_command refuses non-Firefox targets when custom_exe is None
         fake_xclock = self.launcher.Target('/usr/bin/xclock', '/usr/bin/xclock', False, 'Horloge', 'xclock')
         base_args = self.launcher.command(fake_xclock, '99', Path('/tmp/fake-cookie'))
         with self.assertRaises(ValueError):
             self.launcher.filtered_command(base_args, Path('/tmp/fake-sock'))
+        # filtered_command refuses custom_exe that does not match args[-1]
+        with self.assertRaises(ValueError):
+            self.launcher.filtered_command(base_args, Path('/tmp/fake-sock'), custom_exe='/run/antyx/other')
 
         # Invalid ANTYX_SCREEN refused by launcher.py
         env_bad_screen = dict(os.environ, ANTYX_SCREEN='800x600')
@@ -131,11 +228,42 @@ class FilteredIntegrationTests(unittest.TestCase):
                    capture_output=True, timeout=10)
         self.assertEqual(r.returncode, 69)
 
-        # Non-Firefox target with ANTYX_ALLOW set refused by launcher.py
+        # Fixed aliases remain strictly offline: refused when ANTYX_ALLOW is set
         env_non_ff = dict(os.environ, ANTYX_SCREEN='1024x700', ANTYX_ALLOW='example.org')
-        r2 = sp.run([*PYTHON, str(LAUNCHER_PATH), 'xclock'], env=env_non_ff,
+        for alias in ('xclock', 'xcalc', 'xeyes', 'xedit'):
+            r2 = sp.run([*PYTHON, str(LAUNCHER_PATH), alias], env=env_non_ff,
+                        capture_output=True, timeout=10)
+            self.assertEqual(r2.returncode, 69, alias)
+
+        # ANTYX_PROXY_APP strict matching refusals via CLI launcher.py
+        # 1. Mismatched path between ANTYX_PROXY_APP and argv[1]
+        env_mismatch = dict(os.environ, ANTYX_SCREEN='1024x700', ANTYX_ALLOW='example.org',
+                            ANTYX_PROXY_APP='/usr/bin/xeyes')
+        r3 = sp.run([*PYTHON, str(LAUNCHER_PATH), '/usr/bin/xclock'], env=env_mismatch,
                     capture_output=True, timeout=10)
-        self.assertEqual(r2.returncode, 69)
+        self.assertEqual(r3.returncode, 69)
+
+        # 2. Custom path with ANTYX_ALLOW but missing ANTYX_PROXY_APP
+        env_no_optin = dict(os.environ, ANTYX_SCREEN='1024x700', ANTYX_ALLOW='example.org')
+        env_no_optin.pop('ANTYX_PROXY_APP', None)
+        r4 = sp.run([*PYTHON, str(LAUNCHER_PATH), '/usr/bin/xclock'], env=env_no_optin,
+                    capture_output=True, timeout=10)
+        self.assertEqual(r4.returncode, 69)
+
+        # 3. ANTYX_PROXY_APP set without ANTYX_ALLOW (offline default)
+        env_no_allow = dict(os.environ, ANTYX_SCREEN='1024x700', ANTYX_PROXY_APP='/usr/bin/xclock')
+        env_no_allow.pop('ANTYX_ALLOW', None)
+        r5 = sp.run([*PYTHON, str(LAUNCHER_PATH), '/usr/bin/xclock'], env=env_no_allow,
+                    capture_output=True, timeout=10)
+        self.assertEqual(r5.returncode, 69)
+
+        # 4. ANTYX_PROXY_APP set to alias (non-absolute) or Firefox path
+        for bad_proxy_app, arg in (('xclock', 'xclock'), ('/usr/lib/firefox/firefox', '/usr/lib/firefox/firefox')):
+            env_bad = dict(os.environ, ANTYX_SCREEN='1024x700', ANTYX_ALLOW='example.org',
+                           ANTYX_PROXY_APP=bad_proxy_app)
+            r6 = sp.run([*PYTHON, str(LAUNCHER_PATH), arg], env=env_bad,
+                        capture_output=True, timeout=10)
+            self.assertEqual(r6.returncode, 69, bad_proxy_app)
 
     def test_real_gateway_bridge_and_sandbox_isolation(self):
         host_netns = os.readlink('/proc/self/ns/net')
@@ -244,6 +372,106 @@ class FilteredIntegrationTests(unittest.TestCase):
                             p.stdout.close()
                         if p.stderr:
                             p.stderr.close()
+
+    def test_custom_elf_filtered_proxy_env_and_refusal(self):
+        """Real Bubblewrap + Xvfb + gateway.py test of a compiled custom ELF mounted
+        read-only via validated target_fd and launched by bridge.py with proxy env vars."""
+        host_netns = os.readlink('/proc/self/ns/net')
+        real_home = Path(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))
+        home_tmp = Path(tempfile.mkdtemp(prefix='.antyx-celf-', dir=str(real_home)))
+        try:
+            src = home_tmp / 'probe.cpp'
+            custom_elf = home_tmp / 'custom_probe'
+            src.write_text(CUSTOM_ELF_CPP, encoding='utf-8')
+            comp = sp.run(
+                ['/usr/bin/g++', '-std=c++17', '-O1', str(src), '-o', str(custom_elf)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(comp.returncode, 0, comp.stderr)
+            custom_elf.chmod(0o500)
+
+            target, target_fd = self.launcher.open_target(str(custom_elf))
+            self.assertTrue(target.bind_single)
+            self.assertEqual(target.sandbox_exe, '/run/antyx/target')
+            self.assertIsNotNone(target_fd)
+
+            with tempfile.TemporaryDirectory(prefix='antyx-cfilt-') as tmp:
+                os.chmod(tmp, 0o700)
+                cookie = Path(tmp) / 'auth'
+                self.launcher.auth_file(cookie)
+                endpoint = Path(tmp) / 'connect'
+
+                host_env = {k: os.environ[k] for k in ('DISPLAY', 'XAUTHORITY', 'HOME') if k in os.environ}
+                host_env.update(PATH='/usr/bin:/bin', LANG='C.UTF-8')
+                xephyr = sp.Popen(
+                    ['/usr/bin/Xephyr', '-displayfd', '1', '-auth', str(cookie),
+                     '-screen', '1024x700', '-nolisten', 'tcp', '-noreset',
+                     '-no-host-grab', '-extension', 'MIT-SHM'],
+                    env=host_env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL, close_fds=True,
+                )
+                gateway = None
+                try:
+                    self.assertTrue(select.select([xephyr.stdout], [], [], 5.0)[0], 'Xephyr timeout')
+                    display = xephyr.stdout.readline(12).strip().decode('ascii')
+                    self.assertTrue(display.isdecimal(), display)
+
+                    gateway = sp.Popen(
+                        [*PYTHON, str(GATEWAY_PATH), str(endpoint)],
+                        env={'ANTYX_ALLOW': 'example.org'},
+                        stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE, bufsize=0, close_fds=True,
+                    )
+                    self.assertTrue(select.select([gateway.stdout], [], [], 5.0)[0], 'gateway timeout')
+                    self.assertEqual(gateway.stdout.readline(64).strip(), b'LISTENING')
+                    self.assertTrue(endpoint.is_socket())
+
+                    base_cmd = self.launcher.command(target, display, cookie, target_fd=target_fd)
+                    filt_cmd = self.launcher.filtered_command(
+                        base_cmd, endpoint, custom_exe=target.sandbox_exe
+                    )
+                    self.assertEqual(
+                        filt_cmd[-5:],
+                        ['/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py', '/run/antyx/target'],
+                    )
+
+                    proc = sp.run(
+                        filt_cmd, env={}, cwd=tmp, pass_fds=(target_fd,),
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    rep = json.loads(proc.stdout)
+
+                    proxy_val = rep['HTTPS_PROXY']
+                    self.assertRegex(proxy_val, r'^http://127\.0\.0\.1:[1-9][0-9]*$')
+                    self.assertEqual(rep['https_proxy'], proxy_val)
+                    self.assertEqual(rep['HTTP_PROXY'], proxy_val)
+                    self.assertEqual(rep['http_proxy'], proxy_val)
+
+                    self.assertNotEqual(rep['netns'], host_netns)
+                    self.assertFalse(rep['resolv_exists'])
+                    self.assertFalse(rep['direct_external_ok'])
+                    self.assertIn('403 Forbidden', rep['proxy_resp'])
+
+                    self.assertTrue(select.select([gateway.stdout], [], [], 3.0)[0])
+                    gw_ev = gateway.stdout.readline(256).decode('ascii').strip()
+                    self.assertEqual(gw_ev, 'EVENT DENY forbidden.example.net 0 0')
+                finally:
+                    if target_fd is not None:
+                        os.close(target_fd)
+                    for p in (gateway, xephyr):
+                        if p is not None:
+                            if p.poll() is None:
+                                p.terminate()
+                                try:
+                                    p.wait(timeout=3)
+                                except sp.TimeoutExpired:
+                                    p.kill()
+                                    p.wait(timeout=3)
+                            if p.stdout:
+                                p.stdout.close()
+                            if p.stderr:
+                                p.stderr.close()
+        finally:
+            shutil.rmtree(home_tmp, ignore_errors=True)
 
 
 if __name__ == '__main__':

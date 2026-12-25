@@ -211,13 +211,16 @@ def command(target, display, cookie, target_fd=None):
     return args
 
 
-def filtered_command(args, endpoint):
-    if args[-2:] != ['--', '/usr/lib/firefox/firefox']:
+def filtered_command(args, endpoint, custom_exe=None):
+    if custom_exe is not None and not (
+            custom_exe == SANDBOX_TARGET or custom_exe.startswith('/usr/')):
+        raise ValueError('invalid sandbox target')
+    if args[-2:] != ['--', custom_exe or '/usr/lib/firefox/firefox']:
         raise ValueError('unsupported client')
     return args[:-2] + [
         '--dir', '/run/antyx', '--ro-bind', str(endpoint), '/run/antyx/connect',
         '--ro-bind', str(Path(__file__).with_name('bridge.py')), '/run/antyx/bridge.py',
-        '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py']
+        '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'] + ([custom_exe] if custom_exe else [])
 
 
 def run(raw_arg):
@@ -225,7 +228,11 @@ def run(raw_arg):
     size = os.environ.get('ANTYX_SCREEN', '1024x700')
     if size not in ('1024x700', '1280x800', '1600x900'):
         return 69
-    if allow and raw_arg != '/usr/lib/firefox/firefox':
+    custom = os.environ.get('ANTYX_PROXY_APP', '')
+    if custom and (not allow or not custom.startswith('/') or custom != raw_arg
+                   or custom == '/usr/lib/firefox/firefox'):
+        return 69
+    if allow and not custom and raw_arg != '/usr/lib/firefox/firefox':
         return 69
     if not os.environ.get('DISPLAY'):
         return 69
@@ -278,7 +285,7 @@ def run(raw_arg):
                 pass_fds = (target_fd,) if target_fd is not None else ()
                 args = command(target, display, cookie, target_fd=target_fd)
                 if gateway:
-                    args = filtered_command(args, endpoint)
+                    args = filtered_command(args, endpoint, target.sandbox_exe if custom else None)
                 client = sp.Popen(args,
                                   env={}, cwd=tmp, pass_fds=pass_fds,
                                   stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
