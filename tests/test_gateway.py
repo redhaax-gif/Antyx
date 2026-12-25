@@ -51,6 +51,13 @@ class GatewayValidationTests(unittest.TestCase):
         sixteen = ','.join(f'd{i}.example.org' for i in range(16))
         self.assertEqual(len(self.gw.parse_allow(sixteen)), 16)
 
+    def test_full_domain_in_events(self):
+        prefix = ('a' * 63 + '.') * 2
+        for domain in (prefix + 'one.org', prefix + 'two.org'):
+            self.assertIn(domain, self.gw.parse_allow(domain))
+            self.assertEqual(self.gw.sanitize_event_domain(domain), domain)
+        self.assertEqual(self.gw.sanitize_event_domain('example.org/private'), 'invalid')
+
     def test_parse_allow_refusals(self):
         seventeen = ','.join(f'd{i}.example.org' for i in range(17))
         for bad in (

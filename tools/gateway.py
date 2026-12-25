@@ -111,8 +111,9 @@ def is_public_ipv4(addr: str) -> bool:
 def sanitize_event_domain(raw: str) -> str:
     if not isinstance(raw, str):
         return 'invalid'
-    cleaned = ''.join(c for c in raw.lower() if c.isascii() and (c.isalnum() or c in '.-_'))[:128]
-    return cleaned or 'invalid'
+    if len(raw) > 253 or not all(c.isascii() and (c.isalnum() or c in '.-') for c in raw):
+        return 'invalid'
+    return raw.lower() or 'invalid'
 
 
 def parse_connect_authority(authority: str):
