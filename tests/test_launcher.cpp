@@ -22,6 +22,11 @@
 #include <QVariant>
 #include <cstdio>
 #include <cstdlib>
+#if defined(Q_OS_LINUX)
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#endif
 
 #define EXIGER(test) do { if (!(test)) { \
     std::fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #test); \
@@ -151,6 +156,10 @@ int main(int argc, char **argv)
         EXIGER(!AppLauncherDialog::isValidPublicDomain("printer.local", norm));
         EXIGER(!AppLauncherDialog::isValidPublicDomain("https://example.org", norm));
         EXIGER(!AppLauncherDialog::isValidPublicDomain("bad..example.org", norm));
+        for (const char* bad : {"site.test", "host.0x01", "site.c", "foo.localdomain", "a.corp",
+                                "a.intranet", "site.home", "site.onion", "K.example.org"}) {
+            EXIGER(!AppLauncherDialog::isValidPublicDomain(QString::fromUtf8(bad), norm));
+        }
     }
 
     // Si Firefox ELF présent : vérifier mode réseau explicite, redirection /usr/bin/firefox, édition règles et reset.
@@ -198,6 +207,17 @@ int main(int argc, char **argv)
         const QString logTxt = netLog->toPlainText();
         EXIGER(logTxt.contains("example.org") && logTxt.contains("200") && logTxt.contains("900"));
         EXIGER(logTxt.contains("blocked.example") && logTxt.contains("Bloqué"));
+        auto *hide = dialogue->findChild<QCheckBox *>("appHideDomains");
+        auto *stats = dialogue->findChild<QLabel *>("appNetStats");
+        EXIGER(hide && stats && !hide->isChecked());
+        hide->click();
+        EXIGER(netLog->isHidden() && netLog->toPlainText().isEmpty());
+        EXIGER(appDlg->handleLauncherEventLine("EVENT FLOW example.org 300 901"));
+        EXIGER(appDlg->handleLauncherEventLine("EVENT FLOW example.org 300 901"));
+        EXIGER(appDlg->handleLauncherEventLine("EVENT FLOW example.org 5 7"));
+        EXIGER(stats->text().contains("Cumul ↑ 300 o / ↓ 901 o") && netLog->toPlainText().isEmpty());
+        hide->click();
+        EXIGER(netLog->isVisible() && netLog->toPlainText().contains("example.org"));
         for (int i = 0; i < 70; ++i) {
             EXIGER(appDlg->handleLauncherEventLine(
                 QByteArray("EVENT ALLOW d") + QByteArray::number(i) + ".example.org 1 2"));
@@ -282,6 +302,13 @@ int main(int argc, char **argv)
             demarrer->click();
             EXIGER(etat() == "error" && !arreter->isEnabled());
 
+            const auto part = QString(63, 'a') + '.';
+            const QString tooLong = part + part + part + QString(57, 'b') + ".orgxx";
+            domaineInput->setText(tooLong);
+            EXIGER(domaineInput->text() == tooLong && !appDlg->addAllowedDomain(domaineInput->text()));
+            EXIGER(allowList->count() == 1);
+            domaineInput->clear();
+
             // Validation unitaire parseSingleSocks5Endpoint (alignée sur gateway.py).
             {
                 QString canon;
@@ -308,6 +335,12 @@ int main(int argc, char **argv)
                 EXIGER(appDlg->importProxyList(validList));
                 QApplication::processEvents();
                 EXIGER(appDlg->importedRelayCount() == 3);
+                auto *pin = dialogue->findChild<QCheckBox *>("appPinRelay");
+                EXIGER(pin && pin->isVisible() && !pin->isChecked());
+                pin->click();
+                EXIGER(appDlg->selectedAuditRoute() == QStringLiteral("127.0.0.1:1081"));
+                EXIGER(proxyInfo->text().contains("arrêt en cas de panne"));
+                pin->click();
                 {
                     const auto listRoute = appDlg->selectedAuditRoute();
                     EXIGER(listRoute.has_value() && *listRoute == "127.0.0.1:1081,127.0.0.1:1082,127.0.0.1:1083");
@@ -443,6 +476,42 @@ int main(int argc, char **argv)
         }
         return false;
     };
+#if defined(Q_OS_LINUX)
+    if (reel) {
+        // Both ports are reserved. Only the second is listening, and pinning must not contact it.
+        int sockets[2];
+        QByteArray entries;
+        for (auto& fd : sockets) {
+            fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            EXIGER(fd >= 0);
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            socklen_t len = sizeof(addr);
+            EXIGER(::bind(fd, reinterpret_cast<sockaddr*>(&addr), len) == 0);
+            EXIGER(::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0);
+            entries += "127.0.0.1:" + QByteArray::number(ntohs(addr.sin_port)) + "\n";
+        }
+        EXIGER(::listen(sockets[1], 1) == 0);
+        QTemporaryDir tmp;
+        EXIGER(tmp.isValid());
+        QFile list(tmp.filePath("pin.txt"));
+        EXIGER(list.open(QIODevice::WriteOnly) && list.write(entries) == entries.size());
+        list.close();
+        EXIGER(appDlg->selectCustomBinary("/usr/bin/xclock"));
+        modeReseau->setCurrentIndex(modeReseau->findData("strict"));
+        EXIGER(appDlg->addAllowedDomain("example.org") && appDlg->importProxyList(list.fileName()));
+        auto *pin = dialogue->findChild<QCheckBox *>("appPinRelay");
+        EXIGER(pin && !pin->isChecked());
+        pin->click();
+        demarrer->click();
+        EXIGER(etat() == "starting" && attendre("error"));
+        pollfd witness{sockets[1], POLLIN, 0};
+        EXIGER(::poll(&witness, 1, 150) == 0);
+        EXIGER(!pin->isChecked() && appDlg->importedRelayCount() == 0 && !arreter->isEnabled());
+        for (int fd : sockets) ::close(fd);
+    }
+#endif
     const bool firefox = qgetenv("ANTYX_TEST_FIREFOX") == "1";
     if (firefox) {
         EXIGER(reel && hasFirefox && appDlg->selectCustomBinary("/usr/bin/firefox"));

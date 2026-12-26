@@ -13,6 +13,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -266,12 +267,181 @@ int main(int argc, char **argv)
         VERIFIER(fp.open(QIODevice::ReadOnly) && fp.read(5) == "%PDF-",
                  "Export PDF invalide (en-tête %PDF- manquant)");
 
+        // Tests de durcissement : preuves de score invalides, score null non critique,
+        // comparaison inter-modes, exports complets, détails fiables, annulation propre et baseline.
+        {
+            AuditCenterDialog::AuditReport inv;
+            // Flottants, durée négative, verdict vide, score sans preuve mesurée ou contradictoire.
+            VERIFIER(!AuditCenterDialog::parseAuditJson(
+                         R"({"version":"1.0","mode":"quick","score":85.5,"coverage":90,"confidence":"moyenne","verdict":"OK","critical":false,"checks":[{"id":"a","category":"reseau","name":"A","status":"pass","critical":false}]})",
+                         inv),
+                     "Score flottant accepté à tort");
+            VERIFIER(!AuditCenterDialog::parseAuditJson(
+                         R"({"version":"1.0","mode":"quick","score":85,"coverage":90.2,"confidence":"moyenne","verdict":"OK","critical":false,"checks":[{"id":"a","category":"reseau","name":"A","status":"pass","critical":false}]})",
+                         inv),
+                     "Couverture flottante acceptée à tort");
+            VERIFIER(!AuditCenterDialog::parseAuditJson(
+                         R"({"version":"1.0","mode":"quick","score":85,"coverage":90,"confidence":"moyenne","verdict":"OK","critical":false,"checks":[{"id":"a","category":"reseau","name":"A","status":"pass","critical":false,"duration_ms":-3}]})",
+                         inv),
+                     "Durée négative acceptée à tort");
+            VERIFIER(!AuditCenterDialog::parseAuditJson(
+                         R"({"version":"1.0","mode":"quick","score":90,"coverage":50,"confidence":"faible","verdict":"Aucun mesuré","critical":false,"checks":[{"id":"a","category":"reseau","name":"A","status":"unknown","critical":false}]})",
+                         inv),
+                     "Score chiffré sans contrôle mesuré accepté à tort");
+            VERIFIER(!AuditCenterDialog::parseAuditJson(
+                         R"({"version":"1.0","mode":"quick","score":100,"coverage":100,"confidence":"élevée","verdict":"Contradiction","critical":false,"checks":[{"id":"a","category":"reseau","name":"A","status":"fail","critical":false}]})",
+                         inv),
+                     "Score 100 avec contrôle en échec accepté à tort");
+            VERIFIER(!AuditCenterDialog::parseAuditJson(
+                         R"({"version":"1.0","mode":"quick","score":0,"coverage":100,"confidence":"élevée","verdict":"Contradiction","critical":false,"checks":[{"id":"a","category":"reseau","name":"A","status":"pass","critical":false}]})",
+                         inv),
+                     "Score 0 avec uniquement des réussites accepté à tort");
+
+            // Score null sans problème critique : message honnête (UI + HTML) et catégorie humaine + champs complets.
+            AuditCenterDialog::AuditReport repUnk;
+            const QByteArray jsonUnk = R"({
+                "version":"1.0","mode":"full","score":null,"coverage":20,"confidence":"faible",
+                "verdict":"Mesures indisponibles","critical":false,
+                "checks":[
+                    {"id":"net.dns","category":"isolation_systeme","name":"DNS isolé","status":"unknown","critical":false,
+                     "method":"probe","expected":"isolé","observed":"inconnu","advice":"Vérifier","limits":"sandbox","duration_ms":7}
+                ]
+            })";
+            VERIFIER(AuditCenterDialog::parseAuditJson(jsonUnk, repUnk)
+                     && !repUnk.hasCriticalIssue() && !repUnk.score.has_value(),
+                     "Rapport score:null non critique refusé à tort");
+            VERIFIER(auditDlg->loadReport(repUnk), "Chargement rapport score:null échoué");
+            VERIFIER(auditScore->text().contains("non calculé", Qt::CaseInsensitive)
+                     && !auditScore->text().contains("critique", Qt::CaseInsensitive),
+                     "Libellé trompeur pour score null non critique :" << auditScore->text());
+            // Comparaison inter-modes : rep1 (full, 2 contrôles) -> repUnk (full, 1 nouveau, 2 absents)
+            VERIFIER(auditReg->text().contains("2 absent(s) de ce profil"),
+                     "Contrôles absents du profil non signalés :" << auditReg->text());
+
+            // Comparaison inter-modes explicite (full -> quick)
+            VERIFIER(auditDlg->loadReport(rep2), "Chargement rep2 (quick) échoué");
+            VERIFIER(auditReg->text().contains("Comparaison partielle")
+                     && auditReg->text().contains("Complet") && auditReg->text().contains("Rapide"),
+                     "Comparaison entre deux modes différents non signalée :" << auditReg->text());
+
+            // Export HTML honnête et complet sur repUnk (catégorie humaine, attendu, limites, score non calculé)
+            VERIFIER(auditDlg->loadReport(repUnk), "Rechargement repUnk échoué");
+            const QString unkHtml = expDir.filePath("audit_unk.html");
+            const QString unkJson = expDir.filePath("audit_unk.json");
+            VERIFIER(auditDlg->exportHtmlFile(unkHtml) && auditDlg->exportJsonFile(unkJson),
+                     "Exports repUnk échoués");
+            QFile fuh(unkHtml);
+            VERIFIER(fuh.open(QIODevice::ReadOnly), "Lecture HTML repUnk échouée");
+            const QString uh = QString::fromUtf8(fuh.readAll());
+            VERIFIER(uh.contains("Non calculé") && !uh.contains("Suspendu")
+                     && uh.contains("Isolation système") && uh.contains("net.dns")
+                     && uh.contains("isolé") && uh.contains("sandbox") && uh.contains("0/1"),
+                     "Export HTML incomplet ou trompeur");
+            QFile fuj(unkJson);
+            VERIFIER(fuj.open(QIODevice::ReadOnly), "Lecture JSON repUnk échouée");
+            const QJsonObject ujo = QJsonDocument::fromJson(fuj.readAll()).object();
+            VERIFIER(ujo.value("score").isNull() && ujo.value("measured_checks").toInt(-1) == 0
+                     && ujo.value("total_checks").toInt(-1) == 1,
+                     "Export JSON repUnk incomplet");
+
+            // Fiabilité du panneau Détail : sélection d'un en-tête de groupe et évolution précédente.
+            VERIFIER(auditTree->topLevelItemCount() >= 1, "Arbre vide sur repUnk");
+            auditTree->setCurrentItem(auditTree->topLevelItem(0));
+            QApplication::processEvents();
+            VERIFIER(auditDetail->toPlainText().contains("Sélectionnez un contrôle"),
+                     "Panneau détail muet sur sélection d'un groupe");
+            VERIFIER(auditDlg->loadReport(rep1) && auditDlg->loadReport(rep2),
+                     "Enchaînement rep1->rep2 échoué");
+            VERIFIER(auditDetail->toPlainText().contains("avant :"),
+                     "Statut précédent absent du panneau détail :" << auditDetail->toPlainText());
+
+            // Statut périmé après annulation (stopSync pendant un audit lancé).
+            auto *auditStatusLbl = auditDlg->findChild<QLabel *>("auditStatus");
+            VERIFIER(auditStatusLbl, "auditStatus absent");
+            auditDlg->startAudit(QStringLiteral("quick"));
+            auditDlg->stopSync();
+            QApplication::processEvents();
+            VERIFIER(!auditScore->text().contains("en cours", Qt::CaseInsensitive)
+                     && auditStatusLbl->property("state").toString() == "stopped",
+                     "Statut ou titre périmé après annulation :" << auditScore->text()
+                     << auditStatusLbl->property("state").toString());
+
+            // Durcissement AuditBaseline : refus CR/NUL dans mot de passe, lien symbolique et états invalides.
+            QJsonObject badStates{{"iso.net", "bogus"}};
+            const QString targetPath = expDir.filePath("target.antyx");
+            const QString linkPath = expDir.filePath("link.antyx");
+            QFile tf(targetPath);
+            VERIFIER(tf.open(QIODevice::WriteOnly) && tf.write("dummy") == 5, "Création fichier test échouée");
+            tf.close();
+            VERIFIER(QFile::link(targetPath, linkPath), "Création lien symbolique test échouée");
+            VERIFIER(!AuditBaseline::transfer(true, targetPath, QStringLiteral("long-secret\rline"), badStates),
+                     "Mot de passe contenant CR accepté à tort");
+            VERIFIER(!AuditBaseline::transfer(true, targetPath, QStringLiteral("long-secret-valid"), badStates),
+                     "Statut invalide accepté à tort pour baseline");
+            QJsonObject outStates;
+            VERIFIER(!AuditBaseline::transfer(false, linkPath, QStringLiteral("long-secret-valid"), outStates),
+                     "Lien symbolique accepté à tort pour lecture baseline");
+        }
+
         VERIFIER(auditDlg->close(), "Fermeture Centre d'audit échouée");
         QApplication::processEvents();
     }
 
     // Vérification pure du parseur JSON et des verdicts BrowserLeaks (sans lancer de processus).
     {
+        PrivacyCheckDialog::OnlineResults report;
+        QByteArray batch;
+        for (int i = 0; i < 5000; ++i) batch += "EVENT DENY invalid 0 0\n";
+        batch += "CHECK webr";
+        VERIFIER(report.append(batch).isEmpty(), "Fragment interprété trop tôt");
+        VERIFIER(report.append("tc disabled\r\nCHECK dns error\nCHECK ip visible\n").size() == 3,
+                 "Fragment perdu après un gros lot de décisions");
+        const auto slugs = QByteArray("javascript canvas webgl fonts geo features tls proxy quic tcp http2 "
+                                      "chrome webgpu client-hints css rects donottrack flash silverlight java resource-urls").split(' ');
+        for (const auto& page : slugs) report.append("CHECK " + page + " unknown\n");
+        VERIFIER(report.complete() && report.unknown == 21 && report.interpreted() == 2 && report.errors == 1,
+                 "Couverture BrowserLeaks incorrecte");
+        report.append("CHECK ip disabled\n");
+        VERIFIER(!report.complete() && report.malformed, "Résultat dupliqué accepté");
+        PrivacyCheckDialog::OnlineResults invalid;
+        invalid.append(QByteArray(513, 'x'));
+        VERIFIER(invalid.malformed && invalid.partial.isEmpty(), "Ligne démesurée conservée");
+        PrivacyCheckDialog::OnlineResults whoer;
+        whoer.provider = "whoer";
+        whoer.append("READY\nEVENT DENY invalid 0 0\nEVENT ALLOW whoer.net 0 0\n"
+                     "CHECK ip visible\nCHECK dns unknown\nCHECK webrtc unknown\nCHECK screen dimensions\n");
+        VERIFIER(whoer.complete() && whoer.interpreted() == 2 && whoer.allowed == 1 && whoer.denied == 1,
+                 "Couverture ou compteurs du site erronés");
+        for (auto line : {"CHECK canvas signature\n", "CHECK ip disabled\n", "CHECK screen visible\n"}) {
+            PrivacyCheckDialog::OnlineResults wrong;
+            wrong.provider = "ipleak";
+            wrong.append(line);
+            VERIFIER(wrong.malformed, "Champ externe inattendu accepté");
+        }
+#if defined(Q_OS_LINUX)
+        PrivacyCheckDialog consent(nullptr, {}, {}, []() -> std::optional<QString> {
+            return QString("127.0.0.1:1024");
+        });
+        auto* selector = consent.findChild<QComboBox*>("privacyProvider");
+        auto* verify = consent.findChild<QPushButton*>("privacyOnlineBtn");
+        VERIFIER(selector && selector->count() == 5 && verify, "Choix du site absent");
+        const QStringList hosts{"browserleaks.com", "ipleak.net", "www.browserscan.net",
+                                "pixelscan.net/fingerprint-check", "whoer.net"};
+        for (int i = 0; i < hosts.size(); ++i) {
+            selector->setCurrentIndex(i);
+            bool confirmed = false;
+            QTimer::singleShot(0, &consent, [&] {
+                auto* question = consent.findChild<QMessageBox*>();
+                if (!question) return;
+                confirmed = question->defaultButton() == question->button(QMessageBox::No)
+                    && question->text().contains(hosts[i]) && question->text().contains("SOCKS5")
+                    && !question->text().contains("127.0.0.1");
+                question->reject();
+            });
+            verify->click();
+            VERIFIER(confirmed && consent.currentState() == "idle", "Consentement absent ou refus ignoré");
+        }
+#endif
         PrivacyCheckDialog invalidRoute(nullptr, {}, {}, []() -> std::optional<QString> {
             return std::nullopt;
         });
@@ -447,6 +617,12 @@ int main(int argc, char **argv)
             VERIFIER(privDlg->grab().save(capPriv, "PNG"),
                      "Impossible d'enregistrer la capture du dialogue confidentialité");
         }
+        auto *scan = dynamic_cast<PrivacyCheckDialog *>(privDlg);
+        VERIFIER(scan, "Dialogue Firefox introuvable");
+        scan->startLocalScan();
+        scan->stopSync();
+        VERIFIER(scan->currentState() == "stopped" && scoreLbl->text().contains("interrompu"),
+                 "Résultat périmé après annulation du test Firefox");
         VERIFIER(privDlg->close(), "Fermeture du dialogue confidentialité échouée");
         QApplication::processEvents();
     }

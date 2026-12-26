@@ -186,7 +186,7 @@ private:
         isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
         privacyCheckAct_ = mkAct("privacyCheck", QStringLiteral("Tester la confidentialité"),
             linuxDiagAvail
-                ? QStringLiteral("Exécuter le contrôle local hors ligne de confidentialité Firefox (et option BrowserLeaks).")
+                ? QStringLiteral("Exécuter le contrôle local hors ligne de confidentialité Firefox et choisir un test externe facultatif.")
                 : QStringLiteral("Disponible uniquement sous Linux."),
             linuxDiagAvail);
         auditCenterAct_ = mkAct("auditCenter", QStringLiteral("Centre d’audit"),

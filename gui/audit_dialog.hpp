@@ -38,6 +38,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -76,6 +77,14 @@ public:
                 }
             }
             return false;
+        }
+
+        int measuredCount() const {
+            int n = 0;
+            for (const auto& c : checks) {
+                if (c.status == QStringLiteral("pass") || c.status == QStringLiteral("fail")) ++n;
+            }
+            return n;
         }
     };
 
@@ -298,6 +307,26 @@ public:
             || st == QStringLiteral("unknown") || st == QStringLiteral("na");
     }
 
+    static bool parseStrictInt(const QJsonValue& v, int minV, int maxV, int& out) {
+        if (!v.isDouble()) return false;
+        const double d = v.toDouble();
+        if (!std::isfinite(d) || std::floor(d) != d) return false;
+        if (d < static_cast<double>(minV) || d > static_cast<double>(maxV)) return false;
+        out = static_cast<int>(d);
+        return true;
+    }
+
+    static bool readOptionalString(const QJsonObject& obj, const QString& key, QString& out) {
+        const QJsonValue v = obj.value(key);
+        if (v.isUndefined() || v.isNull()) {
+            out.clear();
+            return true;
+        }
+        if (!v.isString()) return false;
+        out = v.toString().trimmed();
+        return true;
+    }
+
     static bool parseAuditJson(const QByteArray& raw, AuditReport& out) {
         out = AuditReport{};
         QJsonParseError err{};
@@ -315,7 +344,7 @@ public:
         const QJsonValue scoreV = obj.value(QStringLiteral("score"));
 
         if (verV.toString() != QStringLiteral("1.0") || !modeV.isString() || !isValidMode(modeV.toString())) return false;
-        if (!covV.isDouble() || !confV.isString() || !verdV.isString() || !critV.isBool() || !checksV.isArray()) {
+        if (!confV.isString() || !verdV.isString() || !critV.isBool() || !checksV.isArray()) {
             return false;
         }
         const QString conf = confV.toString().trimmed();
@@ -325,21 +354,22 @@ public:
 
         out.version = verV.toString().trimmed();
         out.mode = modeV.toString();
-        out.coverage = covV.toInt(-1);
-        if (out.coverage < 0 || out.coverage > 100) return false;
+        if (!parseStrictInt(covV, 0, 100, out.coverage)) return false;
         out.confidence = conf;
         out.verdict = verdV.toString().trimmed();
+        if (out.verdict.isEmpty()) return false;
         out.critical = critV.toBool();
-        if (scoreV.isDouble()) {
-            out.score = scoreV.toInt(-1);
-            if (*out.score < 0 || *out.score > 100) return false;
-        } else if (!scoreV.isNull() && !scoreV.isUndefined()) {
-            return false;
+        if (!scoreV.isNull() && !scoreV.isUndefined()) {
+            int sc = -1;
+            if (!parseStrictInt(scoreV, 0, 100, sc)) return false;
+            out.score = sc;
         }
 
         const QJsonArray arr = checksV.toArray();
         if (arr.isEmpty()) return false;
         QSet<QString> seenIds;
+        bool hasPass = false;
+        bool hasFail = false;
         for (const QJsonValue& item : arr) {
             if (!item.isObject()) return false;
             const QJsonObject co = item.toObject();
@@ -355,12 +385,19 @@ public:
             }
             seenIds.insert(c.id);
             c.critical = cCrit.toBool();
-            c.method = co.value(QStringLiteral("method")).toString().trimmed();
-            c.expected = co.value(QStringLiteral("expected")).toString().trimmed();
-            c.observed = co.value(QStringLiteral("observed")).toString().trimmed();
-            c.advice = co.value(QStringLiteral("advice")).toString().trimmed();
-            c.limits = co.value(QStringLiteral("limits")).toString().trimmed();
-            c.durationMs = qMax(0, co.value(QStringLiteral("duration_ms")).toInt(0));
+            if (!readOptionalString(co, QStringLiteral("method"), c.method)
+                || !readOptionalString(co, QStringLiteral("expected"), c.expected)
+                || !readOptionalString(co, QStringLiteral("observed"), c.observed)
+                || !readOptionalString(co, QStringLiteral("advice"), c.advice)
+                || !readOptionalString(co, QStringLiteral("limits"), c.limits)) {
+                return false;
+            }
+            const QJsonValue durV = co.value(QStringLiteral("duration_ms"));
+            if (!durV.isUndefined() && !durV.isNull()) {
+                if (!parseStrictInt(durV, 0, 3600000, c.durationMs)) return false;
+            }
+            if (c.status == QStringLiteral("pass")) hasPass = true;
+            else if (c.status == QStringLiteral("fail")) hasFail = true;
             out.checks.append(c);
         }
 
@@ -368,6 +405,11 @@ public:
         if (out.hasCriticalIssue()) {
             out.critical = true;
             out.score.reset();
+        } else if (out.score.has_value()) {
+            // Rejeter une note chiffrée sans preuve mesurée ou contradictoire avec les statuts observés.
+            if (!hasPass && !hasFail) return false;
+            if (*out.score == 100 && hasFail) return false;
+            if (*out.score == 0 && hasPass && !hasFail) return false;
         }
         return true;
     }
@@ -375,9 +417,11 @@ public:
     bool loadReport(const AuditReport& report) {
         if (report.checks.isEmpty()) return false;
         const bool hadPrevious = !previousById_.isEmpty();
+        const bool modeChanged = hadPrevious && !previousMode_.isEmpty() && previousMode_ != report.mode;
         QMap<QString, QString> nextMap;
         diffs_.clear();
-        int regressed = 0, fixed = 0, unchanged = 0, added = 0;
+        prevStatusForCurrent_.clear();
+        int regressed = 0, fixed = 0, unchanged = 0, added = 0, removed = 0;
 
         for (const auto& c : report.checks) {
             nextMap.insert(c.id, c.status);
@@ -391,6 +435,7 @@ public:
                 continue;
             }
             const QString prev = previousById_.value(c.id);
+            prevStatusForCurrent_.insert(c.id, prev);
             if (prev == c.status) {
                 diffs_.insert(c.id, QStringLiteral("Inchangé"));
                 ++unchanged;
@@ -406,37 +451,58 @@ public:
                 diffs_.insert(c.id, QStringLiteral("Modifié"));
             }
         }
+        if (hadPrevious) {
+            for (auto it = previousById_.begin(); it != previousById_.end(); ++it) {
+                if (!nextMap.contains(it.key())) ++removed;
+            }
+        }
 
+        const QString prevModeForLabel = previousMode_;
         previousById_ = nextMap;
+        previousMode_ = report.mode;
         currentReport_ = report;
+        const int measured = currentReport_->measuredCount();
         if (currentReport_->hasCriticalIssue()) {
             currentReport_->critical = true;
             currentReport_->score.reset();
+        } else if (measured == 0) {
+            currentReport_->score.reset();
         }
 
-        if (currentReport_->hasCriticalIssue() || !currentReport_->score.has_value()) {
+        if (currentReport_->hasCriticalIssue()) {
             scoreLabel_->setText(QStringLiteral("Score suspendu — contrôle critique en échec ou non concluant"));
             scoreLabel_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: #e07a6b;"));
+        } else if (!currentReport_->score.has_value()) {
+            scoreLabel_->setText(QStringLiteral("Score non calculé — contrôles mesurés insuffisants"));
+            scoreLabel_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: #efb16b;"));
         } else {
             const int sc = *currentReport_->score;
+            bool warning = false;
+            for (const auto& c : currentReport_->checks)
+                if (c.status == "fail" || c.status == "unknown") warning = true;
             scoreLabel_->setText(QStringLiteral("Score technique : %1/100").arg(sc));
             scoreLabel_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: %1;")
-                .arg(sc >= 80 ? QStringLiteral("#78d66b") : QStringLiteral("#efb16b")));
+                .arg(!warning && sc >= 80 ? QStringLiteral("#78d66b") : QStringLiteral("#efb16b")));
         }
 
-        int measured = 0;
-        for (const auto& check : report.checks)
-            if (check.status == "pass" || check.status == "fail") ++measured;
         metaLabel_->setText(QStringLiteral("%1  •  %5/%6 mesurés  •  Couverture du profil %2%  •  Confiance %3\n%4")
             .arg(modeLabel(currentReport_->mode))
             .arg(currentReport_->coverage)
             .arg(currentReport_->confidence, currentReport_->verdict).arg(measured).arg(report.checks.size()));
 
         if (hadPrevious) {
+            const QString prefix = modeChanged
+                ? QStringLiteral("Comparaison partielle (%1 → %2, identifiants communs) : ")
+                      .arg(modeLabel(prevModeForLabel), modeLabel(report.mode))
+                : (prevModeForLabel.isEmpty()
+                       ? QStringLiteral("Comparaison avec référence chargée : ")
+                       : QStringLiteral("Comparaison en mémoire : "));
             regressionLabel_->setText(
-                QStringLiteral("Comparaison en mémoire : %1 régression(s)  •  %2 corrigé(s)  •  %3 inchangé(s)%4")
+                QStringLiteral("%1%2 régression(s)  •  %3 corrigé(s)  •  %4 inchangé(s)%5%6")
+                    .arg(prefix)
                     .arg(regressed).arg(fixed).arg(unchanged)
-                    .arg(added > 0 ? QStringLiteral("  •  %1 nouveau(x)").arg(added) : QString()));
+                    .arg(added > 0 ? QStringLiteral("  •  %1 nouveau(x)").arg(added) : QString())
+                    .arg(removed > 0 ? QStringLiteral("  •  %1 absent(s) de ce profil").arg(removed) : QString()));
         } else {
             regressionLabel_->setText(
                 QStringLiteral("Premier audit de cette session (%1 contrôles). Le prochain comparera par identifiant.")
@@ -459,7 +525,7 @@ public:
         categoryFilter_->setCurrentIndex(idx >= 0 ? idx : 0);
         categoryFilter_->blockSignals(false);
 
-        rebuildTree();
+        rebuildTree(false);
         updateControls();
         return true;
     }
@@ -467,14 +533,18 @@ public:
     bool exportJsonFile(const QString& filePath) const {
         if (!currentReport_.has_value() || filePath.isEmpty()) return false;
         const auto& r = *currentReport_;
+        const int measured = r.measuredCount();
+        const bool hasValidScore = !r.hasCriticalIssue() && measured > 0 && r.score.has_value();
         QJsonObject root;
         root.insert(QStringLiteral("version"), r.version);
         root.insert(QStringLiteral("mode"), r.mode);
-        if (!r.hasCriticalIssue() && r.score.has_value()) {
+        if (hasValidScore) {
             root.insert(QStringLiteral("score"), *r.score);
         } else {
             root.insert(QStringLiteral("score"), QJsonValue::Null);
         }
+        root.insert(QStringLiteral("measured_checks"), measured);
+        root.insert(QStringLiteral("total_checks"), r.checks.size());
         root.insert(QStringLiteral("coverage"), r.coverage);
         root.insert(QStringLiteral("confidence"), r.confidence);
         root.insert(QStringLiteral("verdict"), r.verdict);
@@ -507,9 +577,15 @@ public:
     QString buildSafeHtmlReport() const {
         if (!currentReport_.has_value()) return {};
         const auto& r = *currentReport_;
-        const QString scoreTxt = (!r.hasCriticalIssue() && r.score.has_value())
-            ? QStringLiteral("%1/100").arg(*r.score)
-            : QStringLiteral("Suspendu (critique en échec ou non concluant)");
+        const int measured = r.measuredCount();
+        QString scoreTxt;
+        if (r.hasCriticalIssue()) {
+            scoreTxt = QStringLiteral("Suspendu (contrôle critique en échec ou non concluant)");
+        } else if (measured == 0 || !r.score.has_value()) {
+            scoreTxt = QStringLiteral("Non calculé (contrôles mesurés insuffisants)");
+        } else {
+            scoreTxt = QStringLiteral("%1/100").arg(*r.score);
+        }
 
         QString html;
         html += QStringLiteral(
@@ -517,29 +593,48 @@ public:
             "<title>Rapport d'audit Antyx</title>"
             "<style>body{font-family:sans-serif;background:#ffffff;color:#1b2629;margin:20px;}"
             "h1{font-size:18px;margin-bottom:4px;} .meta{color:#495a5e;font-size:12px;margin-bottom:14px;}"
-            "table{width:100%;border-collapse:collapse;font-size:12px;}"
-            "th,td{border:1px solid #cfd8da;padding:6px;text-align:left;vertical-align:top;}"
-            "th{background:#eef3f4;}</style></head><body>");
+            "h2{font-size:15px;margin-top:18px;margin-bottom:4px;color:#225354;}"
+            "p{font-size:12px;line-height:135%;margin-top:4px;margin-bottom:6px;}"
+            "section{border-top:1px solid #cfd8da;break-inside:avoid;}"
+            "body{max-width:820px;overflow-wrap:anywhere;}"
+            "</style></head><body>");
         html += QStringLiteral("<h1>Rapport d’audit Antyx (%1)</h1>").arg(modeLabel(r.mode).toHtmlEscaped());
         html += QStringLiteral(
-            "<div class=\"meta\">Score : <b>%1</b> | Couverture : %2% | Confiance : %3 | Verdict : %4<br>"
+            "<div class=\"meta\">Score : <b>%1</b> | Mesurés : %5/%6 | Couverture : %2% | Confiance : %3 | Verdict : %4<br>"
             "<i>Contrôles techniques locaux uniquement. Ne garantit pas l’anonymat sur Internet.</i></div>")
             .arg(scoreTxt.toHtmlEscaped())
             .arg(r.coverage)
-            .arg(r.confidence.toHtmlEscaped(), r.verdict.toHtmlEscaped());
-        html += QStringLiteral(
-            "<table><thead><tr><th>Catégorie</th><th>Contrôle</th><th>Statut</th>"
-            "<th>Critique</th><th>Observé</th><th>Conseil</th></tr></thead><tbody>");
-        for (const auto& c : r.checks) {
-            html += QStringLiteral("<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td><td>%5</td><td>%6</td></tr>")
-                .arg(c.category.toHtmlEscaped(),
-                     c.name.toHtmlEscaped(),
-                     statusLabel(c.status).toHtmlEscaped(),
-                     c.critical ? QStringLiteral("Oui") : QStringLiteral("Non"),
-                     c.observed.toHtmlEscaped(),
-                     c.advice.toHtmlEscaped());
+            .arg(r.confidence.toHtmlEscaped(), r.verdict.toHtmlEscaped())
+            .arg(measured)
+            .arg(r.checks.size());
+        // A wide table truncates technical identifiers on A4. Put the items
+        // requiring attention first and keep each observation next to its limits.
+        int index = 0;
+        for (const bool priority : {true, false}) {
+            for (const auto& c : r.checks) {
+                if (priority != (c.status == "fail" || c.status == "unknown")) continue;
+                const auto color = c.status == "fail" ? "#a43325" : c.status == "unknown" ? "#88530c" : "#225354";
+                const auto pageBreak = index && index % 4 == 0 ? "page-break-before:always;" : "";
+                ++index;
+                html += QStringLiteral("<section><h2 style='color:%1;%2'>%3 · %4</h2>")
+                    .arg(color, pageBreak, statusLabel(c.status).toHtmlEscaped(), c.name.toHtmlEscaped());
+                html += QStringLiteral("<div class='meta'>%1 · %2 · %3 ms · %4</div>")
+                    .arg(categoryName(c.category).toHtmlEscaped(), c.id.toHtmlEscaped(),
+                         QString::number(c.durationMs), c.critical ? QStringLiteral("Critique") : QStringLiteral("Non critique"));
+                const auto field = [&html](const QString& name, const QString& value) {
+                    html += QStringLiteral("<b>%1</b> %2<br>").arg(name, value.isEmpty()
+                        ? QStringLiteral("—") : value.toHtmlEscaped());
+                };
+                html += QStringLiteral("<p>");
+                field(QStringLiteral("Observé"), c.observed);
+                field(QStringLiteral("Attendu"), c.expected);
+                field(QStringLiteral("Méthode"), c.method);
+                field(QStringLiteral("Conseil"), c.advice);
+                field(QStringLiteral("Limites"), c.limits);
+                html += QStringLiteral("</p></section>");
+            }
         }
-        html += QStringLiteral("</tbody></table></body></html>");
+        html += QStringLiteral("</body></html>");
         return html;
     }
 
@@ -552,7 +647,7 @@ public:
     bool exportPdfFile(const QString& filePath) const {
         if (!currentReport_.has_value() || filePath.isEmpty()) return false;
         QBuffer buffer;
-        buffer.open(QIODevice::WriteOnly);
+        if (!buffer.open(QIODevice::WriteOnly)) return false;
         {
         QPdfWriter writer(&buffer);
         writer.setPageSize(QPageSize(QPageSize::A4));
@@ -592,6 +687,8 @@ public:
         }
 
         currentReport_.reset();
+        diffs_.clear();
+        prevStatusForCurrent_.clear();
         tree_->clear();
         detailPane_->clear();
         metaLabel_->clear();
@@ -617,6 +714,7 @@ public:
             if (!running_) return;
             cleanup(false);
             progressBar_->setVisible(false);
+            setHeadline(QStringLiteral("Audit interrompu — délai maximal dépassé"), QStringLiteral("#e07a6b"));
             setState("error", QStringLiteral("Audit interrompu : délai maximal dépassé."));
             updateControls();
         });
@@ -637,6 +735,7 @@ public:
             if (!running_ || err != QProcess::FailedToStart) return;
             cleanup(false);
             progressBar_->setVisible(false);
+            setHeadline(QStringLiteral("Audit impossible — démarrage échoué"), QStringLiteral("#e07a6b"));
             setState("error", QStringLiteral("Impossible de démarrer audit.py."));
             updateControls();
         });
@@ -655,6 +754,7 @@ public:
             progressBar_->setVisible(false);
 
             if (userStopped) {
+                setHeadline(QStringLiteral("Audit annulé — aucun résultat chargé"), QStringLiteral("#9fb0b4"));
                 setState("stopped", QStringLiteral("Audit annulé par l’utilisateur."));
             } else {
                 AuditReport parsed;
@@ -662,6 +762,7 @@ public:
                     loadReport(parsed);
                     setState("done", QStringLiteral("Audit terminé (%1 contrôles analysés).").arg(parsed.checks.size()));
                 } else {
+                    setHeadline(QStringLiteral("Audit non concluant — aucun score calculé"), QStringLiteral("#e07a6b"));
                     setState("error", QStringLiteral("Audit non concluant ou interrompu (aucun score calculé)."));
                 }
             }
@@ -679,8 +780,13 @@ public:
     }
 
     void stopSync() {
+        const bool wasRunning = running_;
         cleanup(true);
         if (progressBar_) progressBar_->setVisible(false);
+        if (wasRunning) {
+            setHeadline(QStringLiteral("Audit annulé — aucun résultat chargé"), QStringLiteral("#9fb0b4"));
+            setState("stopped", QStringLiteral("Audit annulé par l’utilisateur."));
+        }
         updateControls();
     }
 
@@ -700,10 +806,16 @@ private:
     QPushButton* openRef_ = nullptr;
 
     void baseline(bool save) {
+        if (running_) return;
+        if (save && !currentReport_.has_value()) return;
         const auto filter = QStringLiteral("Référence chiffrée (*.antyx)");
         const auto path = save
-            ? QFileDialog::getSaveFileName(this, QStringLiteral("Enregistrer les résultats"), "audit.antyx", filter)
-            : QFileDialog::getOpenFileName(this, QStringLiteral("Comparer au prochain audit"), {}, filter);
+            ? QFileDialog::getSaveFileName(this, QStringLiteral("Enregistrer les résultats"),
+                                           QStringLiteral("audit.antyx"), filter, nullptr,
+                                           QFileDialog::DontUseNativeDialog)
+            : QFileDialog::getOpenFileName(this, QStringLiteral("Comparer au prochain audit"),
+                                           {}, filter, nullptr,
+                                           QFileDialog::DontUseNativeDialog);
         if (path.isEmpty()) return;
         bool ok = false;
         const auto password = QInputDialog::getText(this, QStringLiteral("Référence chiffrée"),
@@ -719,6 +831,7 @@ private:
         }
         if (!save) {
             previousById_.clear();
+            previousMode_.clear();
             for (auto it = states.begin(); it != states.end(); ++it)
                 previousById_.insert(it.key(), it.value().toString());
             regressionLabel_->setText(QStringLiteral("Référence chargée pour le prochain audit."));
@@ -760,7 +873,9 @@ private:
     QByteArray stdoutBuf_;
     std::optional<AuditReport> currentReport_;
     QMap<QString, QString> previousById_;
+    QString previousMode_;
     QMap<QString, QString> diffs_;
+    QMap<QString, QString> prevStatusForCurrent_;
     std::unique_ptr<QTemporaryDir> tempDir_;
     std::unique_ptr<QProcess> proc_;
     std::unique_ptr<QTimer> timeoutTimer_;
@@ -803,6 +918,12 @@ private:
         if (st == QStringLiteral("fail")) return QColor(QStringLiteral("#e07a6b"));
         if (st == QStringLiteral("unknown")) return QColor(QStringLiteral("#efb16b"));
         return QColor(QStringLiteral("#9fb0b4"));
+    }
+
+    void setHeadline(const QString& text, const QString& color) {
+        if (!scoreLabel_) return;
+        scoreLabel_->setText(text);
+        scoreLabel_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: %1;").arg(color));
     }
 
     void setState(const char* state, const QString& text) {
@@ -886,7 +1007,16 @@ private:
         return true;
     }
 
-    void rebuildTree() {
+    void rebuildTree(bool preserveSelection = true) {
+        QString prevSelectedId;
+        if (preserveSelection && currentReport_.has_value()) {
+            if (auto* cur = tree_->currentItem()) {
+                const int curIdx = cur->data(0, Qt::UserRole).toInt();
+                if (curIdx >= 0 && curIdx < currentReport_->checks.size()) {
+                    prevSelectedId = currentReport_->checks[curIdx].id;
+                }
+            }
+        }
         tree_->clear();
         if (!currentReport_.has_value()) {
             updateDetailPane();
@@ -927,6 +1057,7 @@ private:
         };
 
         QTreeWidgetItem* firstCheck = nullptr;
+        QTreeWidgetItem* restoredCheck = nullptr;
         if (!priorityIdx.isEmpty()) {
             auto* prioGroup = new QTreeWidgetItem(tree_, {
                 QStringLiteral("Échecs prioritaires (%1)").arg(priorityIdx.size()),
@@ -940,6 +1071,9 @@ private:
             for (int idx : priorityIdx) {
                 auto* r = addCheckRow(prioGroup, idx);
                 if (!firstCheck) firstCheck = r;
+                if (!restoredCheck && !prevSelectedId.isEmpty() && currentReport_->checks[idx].id == prevSelectedId) {
+                    restoredCheck = r;
+                }
             }
             prioGroup->setExpanded(true);
         }
@@ -957,11 +1091,15 @@ private:
             for (int idx : indices) {
                 auto* r = addCheckRow(group, idx);
                 if (!firstCheck) firstCheck = r;
+                if (!restoredCheck && !prevSelectedId.isEmpty() && currentReport_->checks[idx].id == prevSelectedId) {
+                    restoredCheck = r;
+                }
             }
             group->setExpanded(true);
         }
 
-        if (firstCheck) tree_->setCurrentItem(firstCheck);
+        if (restoredCheck) tree_->setCurrentItem(restoredCheck);
+        else if (firstCheck) tree_->setCurrentItem(firstCheck);
         updateDetailPane();
     }
 
@@ -973,16 +1111,22 @@ private:
         }
         const int idx = cur->data(0, Qt::UserRole).toInt();
         if (idx < 0 || idx >= currentReport_->checks.size()) {
-            detailPane_->clear();
+            detailPane_->setPlainText(
+                QStringLiteral("%1\nSélectionnez un contrôle dans ce groupe pour afficher son détail.")
+                    .arg(cur->text(0)));
             return;
         }
         const auto& c = currentReport_->checks[idx];
         const QString lvl = detailLevel_->currentData().toString();
+        QString diffLine = diffs_.value(c.id, QStringLiteral("—"));
+        if (prevStatusForCurrent_.contains(c.id)) {
+            diffLine += QStringLiteral(" (avant : %1)").arg(statusLabel(prevStatusForCurrent_.value(c.id)));
+        }
         QStringList lines;
         lines << QStringLiteral("%1").arg(c.name)
               << QStringLiteral("Statut : %1%2")
                      .arg(statusLabel(c.status), c.critical ? QStringLiteral(" (critique)") : QString())
-              << QStringLiteral("Évolution : %1").arg(diffs_.value(c.id, QStringLiteral("—")))
+              << QStringLiteral("Évolution : %1").arg(diffLine)
               << QString()
               << QStringLiteral("Pourquoi / Conseil :")
               << (c.advice.isEmpty() ? QStringLiteral("Aucun conseil particulier.") : c.advice);
@@ -1004,7 +1148,7 @@ private:
     }
 
     void promptExport(const QString& fmt) {
-        if (!currentReport_.has_value()) return;
+        if (running_ || !currentReport_.has_value()) return;
         const QString filter = (fmt == QStringLiteral("json"))
             ? QStringLiteral("JSON (*.json)")
             : (fmt == QStringLiteral("html") ? QStringLiteral("HTML (*.html)") : QStringLiteral("PDF (*.pdf)"));
@@ -1026,6 +1170,7 @@ private:
         if (!running_ || !proc_ || stopping_) return;
         stopping_ = true;
         if (timeoutTimer_) timeoutTimer_->stop();
+        setState("running", QStringLiteral("Arrêt de l’audit en cours…"));
         updateControls();
         proc_->terminate();
         killTimer_ = std::make_unique<QTimer>();

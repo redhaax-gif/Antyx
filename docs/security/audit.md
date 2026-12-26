@@ -64,8 +64,14 @@ sont supprimés automatiquement à la fin de l’exécution.
 
 En mode rapide, 8 contrôles sur 18 sont exécutés. Une couverture de 100 % dans ce mode signifie que ces 8 contrôles ont tous donné une réponse. Le score est la moyenne des taux de réussite par catégorie, pondérée sur les catégories évaluées. La confiance indique la complétude des mesures selon les règles ci-dessus. Elle ne représente aucune probabilité d’anonymat.
 
-Les contrôles utilisent des sessions de test. Ils ne certifient ni le comportement d’une application choisie par l’utilisateur, ni son proxy personnel. BrowserLeaks reste un test externe distinct, lancé sur demande.
+Les contrôles utilisent des sessions de test. Ils ne certifient ni le comportement d’une application choisie par l’utilisateur, ni son proxy personnel. Les [mesures externes](../GUIDE.md#comparer-avec-un-site-externe) restent distinctes et facultatives.
 
 ## Comparer deux sessions
 
 Antyx compare les états par identifiant de contrôle en mémoire. Pour effectuer une comparaison ultérieure, il peut écrire un fichier de référence chiffré sur demande. Le fichier contient les identifiants et les états, sans les observations détaillées. La bibliothèque Python cryptography fournit Scrypt et Fernet. La phrase secrète passe par un tube anonyme. Le fichier peut révéler sa date de création et sa taille. Les rapports exportés en JSON, HTML ou PDF sont en clair.
+
+## Interpréter le rapport
+
+Les rapports HTML et PDF présentent les échecs en premier. Chaque fiche donne le résultat observé, le résultat attendu, la méthode, les limites et un conseil. Le PDF groupe les contrôles par quatre. Une annulation ou un résultat invalide interrompt la mesure et retire la note affichée.
+
+Les comparaisons distinguent un changement d’état d’un contrôle absent du mode choisi. Une référence chiffrée chargée depuis le disque contient les états, sans le mode de l’audit d’origine. Un contrôle absent de la nouvelle mesure ne vaut aucune amélioration.

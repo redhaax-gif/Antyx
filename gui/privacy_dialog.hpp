@@ -21,6 +21,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QProgressBar>
+#include <QSet>
 #include <QPushButton>
 #include <QString>
 #include <QStringList>
@@ -112,13 +113,28 @@ public:
         resultsTree_->setColumnWidth(1, 132);
         root->addWidget(resultsTree_, 1);
 
+        auto* webRow = new QHBoxLayout();
+        auto* webLabel = new QLabel(QStringLiteral("Test externe"), this);
+        webRow->addWidget(webLabel);
+        provider_ = new QComboBox(this);
+        provider_->setObjectName("privacyProvider");
+        provider_->addItem(QStringLiteral("BrowserLeaks  ·  24 pages"), "browserleaks");
+        provider_->addItem(QStringLiteral("IPLeak  ·  ipleak.net"), "ipleak");
+        provider_->addItem(QStringLiteral("BrowserScan  ·  www.browserscan.net"), "browserscan");
+        provider_->addItem(QStringLiteral("Pixelscan  ·  pixelscan.net"), "pixelscan");
+        provider_->addItem(QStringLiteral("Whoer  ·  whoer.net"), "whoer");
+        webLabel->setBuddy(provider_);
+        webRow->addWidget(provider_, 1);
+        onlineBtn_ = new QPushButton(QStringLiteral("Vérifier en ligne…"), this);
+        onlineBtn_->setObjectName(QStringLiteral("privacyOnlineBtn"));
+        webRow->addWidget(onlineBtn_);
+        root->addLayout(webRow);
+
         // Barre d'actions
         auto* btnRow = new QHBoxLayout();
         btnRow->setSpacing(8);
         localBtn_ = new QPushButton(QStringLiteral("Relancer le scan local"), this);
         localBtn_->setObjectName(QStringLiteral("privacyLocalBtn"));
-        onlineBtn_ = new QPushButton(QStringLiteral("Vérifier sur BrowserLeaks"), this);
-        onlineBtn_->setObjectName(QStringLiteral("privacyOnlineBtn"));
         auditBtn_ = new QPushButton(QStringLiteral("Centre d’audit"), this);
         auditBtn_->setObjectName(QStringLiteral("privacyAuditBtn"));
         auditBtn_->setVisible(static_cast<bool>(openAudit_));
@@ -128,7 +144,6 @@ public:
         closeBtn_ = new QPushButton(QStringLiteral("Fermer"), this);
         closeBtn_->setObjectName(QStringLiteral("privacyCloseBtn"));
         btnRow->addWidget(localBtn_);
-        btnRow->addWidget(onlineBtn_);
         btnRow->addWidget(auditBtn_);
         btnRow->addWidget(stopBtn_);
         btnRow->addStretch();
@@ -146,7 +161,7 @@ public:
         setState("idle", QStringLiteral("Prêt."));
 
         connect(localBtn_, &QPushButton::clicked, this, [this] { startLocalScan(); });
-        connect(onlineBtn_, &QPushButton::clicked, this, [this] { requestBrowserLeaksScan(); });
+        connect(onlineBtn_, &QPushButton::clicked, this, [this] { requestOnlineScan(); });
         connect(auditBtn_, &QPushButton::clicked, this, [this] {
             if (openAudit_) openAudit_();
         });
@@ -169,6 +184,7 @@ public:
         if (!checksVal.isArray()) return false;
         const QJsonArray arr = checksVal.toArray();
         if (arr.isEmpty()) return false;
+        QSet<QString> seen;
         for (const QJsonValue& item : arr) {
             if (!item.isObject()) return false;
             const QJsonObject obj = item.toObject();
@@ -178,7 +194,8 @@ public:
             if (!nameV.isString() || !passV.isBool() || !advV.isString()) return false;
             const QString name = nameV.toString().trimmed();
             const QString advice = advV.toString().trimmed();
-            if (name.isEmpty()) return false;
+            if (name.isEmpty() || seen.contains(name)) return false;
+            seen.insert(name);
             outChecks.append(LocalCheck{name, passV.toBool(), advice});
         }
         return !outChecks.isEmpty();
@@ -193,6 +210,7 @@ public:
         if (code == QStringLiteral("gpc")) return QStringLiteral("signal GPC actif");
         if (code == QStringLiteral("unused")) return QStringLiteral("protocole non utilisé");
         if (code == QStringLiteral("signature")) return QStringLiteral("empreinte mesurable");
+        if (code == "dimensions") return QStringLiteral("taille visible");
         if (code == QStringLiteral("cores")) return QStringLiteral("cœurs déclarés");
         if (code == QStringLiteral("error")) return QStringLiteral("test incomplet");
         return {};
@@ -229,6 +247,80 @@ public:
     }
 
     static constexpr int kBrowserLeaksPageCount = 24;
+    static QStringList siteChecks(const QString& provider) {
+        if (provider == "ipleak" || provider == "whoer") return {"ip", "webrtc", "dns", "screen"};
+        if (provider == "browserscan") return {"ip", "webrtc", "canvas", "screen"};
+        if (provider == "pixelscan") return {"ip", "canvas", "screen"};
+        return {};
+    }
+
+    // Keep only fixed result codes and the current incomplete line. The launcher
+    // also emits network events, which are not evidence about the web pages.
+    struct OnlineResults {
+        QString provider = "browserleaks";
+        int denied = 0;
+        int allowed = 0;
+        int expected() const {
+            return provider == "browserleaks" ? kBrowserLeaksPageCount : siteChecks(provider).size();
+        }
+        bool valid(const QString& slug, const QString& code) const {
+            if (provider == "browserleaks") return !browserLeaksPageLabel(slug).isEmpty()
+                && !verdictLabel(code).isEmpty() && code != "dimensions";
+            if (!siteChecks(provider).contains(slug)) return false;
+            if (code == "unknown" || code == "error") return true;
+            if (slug == "screen") return code == "dimensions";
+            if (slug == "canvas") return code == "signature";
+            return code == "visible";
+        }
+        QByteArray partial;
+        QMap<QString, QString> codes;
+        int unknown = 0;
+        int errors = 0;
+        bool malformed = false;
+
+        QStringList append(const QByteArray& chunk) {
+            QStringList added;
+            int pos = 0;
+            while (!malformed && pos < chunk.size()) {
+                const int end = chunk.indexOf('\n', pos);
+                const int size = (end < 0 ? chunk.size() : end) - pos;
+                if (size + partial.size() > 512) {
+                    malformed = true;
+                    break;
+                }
+                partial.append(chunk.constData() + pos, size);
+                if (end < 0) break;
+                pos = end + 1;
+                QByteArray line;
+                line.swap(partial);
+                if (line.endsWith('\r')) line.chop(1);
+                if (line.startsWith("EVENT DENY ")) ++denied;
+                if (line.startsWith("EVENT ALLOW ")) ++allowed;
+                if (line == "READY" || line.startsWith("EVENT ")) continue;
+                const auto fields = line.split(' ');
+                if (fields.size() != 3 || fields.at(0) != "CHECK") {
+                    malformed = true;
+                    break;
+                }
+                const auto slug = QString::fromLatin1(fields.at(1));
+                const auto code = QString::fromLatin1(fields.at(2));
+                if (!valid(slug, code) || codes.contains(slug)) {
+                    malformed = true;
+                    break;
+                }
+                codes.insert(slug, code);
+                if (code == "unknown") ++unknown;
+                if (code == "error") ++errors;
+                added.append(slug);
+            }
+            return added;
+        }
+
+        int interpreted() const { return codes.size() - unknown - errors; }
+        bool complete() const {
+            return !malformed && partial.isEmpty() && expected() > 0 && codes.size() == expected();
+        }
+    };
 
     void startLocalScan() {
         if (running_) return;
@@ -271,9 +363,16 @@ public:
     }
 
     void stopSync() {
+        const bool interrupted = running_;
         cleanup(true);
+        if (interrupted) {
+            progressBar_->hide();
+            setScoreError(QStringLiteral("Contrôle interrompu — résultat incomplet."));
+            setState("stopped", QStringLiteral("Arrêté par l’utilisateur."));
+            updateControls();
+        }
         if (mode_ == Mode::Online) {
-            restoreModality();
+            applyModality(Qt::NonModal);
         }
         mode_ = Mode::None;
     }
@@ -303,6 +402,8 @@ private:
     QProgressBar* progressBar_ = nullptr;
     QTreeWidget* resultsTree_ = nullptr;
     QPushButton* localBtn_ = nullptr;
+    QComboBox* provider_ = nullptr;
+    QString siteName_;
     QPushButton* onlineBtn_ = nullptr;
     QPushButton* auditBtn_ = nullptr;
     QPushButton* stopBtn_ = nullptr;
@@ -312,8 +413,7 @@ private:
     Mode mode_ = Mode::None;
     bool running_ = false;
     bool stopping_ = false;
-    int onlineReceived_ = 0;
-    QMap<QString, QTreeWidgetItem*> onlineRows_;
+    OnlineResults online_;
     QByteArray stdoutBuf_;
     std::unique_ptr<QTemporaryDir> tempDir_;
     std::unique_ptr<QProcess> proc_;
@@ -324,6 +424,8 @@ private:
         setStyleSheet(QStringLiteral(
             "QDialog { background: #131e21; color: #ece6d8; font-size: 13px; }"
             "QFrame#privacyScoreCard { background: #162327; border: 1px solid #223338; border-radius: 6px; }"
+            "QComboBox { background: #162327; color: #ece6d8; border: 1px solid #2c4147; padding: 5px 8px; border-radius: 4px; }"
+            "QComboBox QAbstractItemView { background: #162327; color: #ece6d8; selection-background-color: #28444b; }"
             "QTreeWidget { background: #10191c; color: #ece6d8; border: 1px solid #223338; border-radius: 4px; }"
             "QTreeWidget::item { padding: 4px 6px; border-bottom: 1px solid #1b2a2e; }"
             "QHeaderView::section { background: #162327; color: #c8c2b4; border: none; border-bottom: 1px solid #26383d; padding: 5px 8px; font-weight: 600; }"
@@ -345,6 +447,7 @@ private:
     }
 
     void updateControls() {
+        provider_->setEnabled(!running_);
 #if defined(Q_OS_LINUX)
         localBtn_->setEnabled(!running_);
         onlineBtn_->setEnabled(!running_);
@@ -398,17 +501,16 @@ private:
         return env;
     }
 
-    void restoreModality() {
-        if (windowModality() != Qt::NonModal) {
-            setWindowModality(Qt::NonModal);
-            if (isVisible()) {
-                // Re-apply non-modal state cleanly without hiding user's results.
-                show();
-            }
-        }
+    void applyModality(Qt::WindowModality modality) {
+        if (windowModality() == modality) return;
+        // Qt applies a modality change only on the next show.
+        const bool visible = isVisible();
+        if (visible) hide();
+        setWindowModality(modality);
+        if (visible) show();
     }
 
-    void requestBrowserLeaksScan() {
+    void requestOnlineScan() {
         if (running_) return;
 #if !defined(Q_OS_LINUX)
         return;
@@ -434,16 +536,19 @@ private:
               ? QStringLiteral("via le proxy SOCKS5 configuré, sans repli direct")
               : QStringLiteral("via %1 relais SOCKS5 de secours, sans repli direct. "
                                "Une bascule peut changer l’IP en cours de test").arg(relayCount);
+        const auto provider = provider_->currentData().toString();
+        const auto site = provider_->currentText().section(QStringLiteral("  ·  "), 0, 0);
+        const auto scope = provider == "browserleaks"
+            ? QStringLiteral("24 pages sur browserleaks.com et six sous-domaines de test (environ 2 min)")
+            : provider == "pixelscan" ? QStringLiteral("https://pixelscan.net/fingerprint-check")
+            : QStringLiteral("https://%1/").arg(provider_->currentText().section(QStringLiteral("  ·  "), 1, 1));
         const QString confirmMsg = QStringLiteral(
-            "Ce test optionnel ouvre 24 pages sur browserleaks.com et ses sous-domaines de test "
-            "(durée ~2 min) %1.\n\n"
-            "Votre adresse IP de sortie et les empreintes navigateur seront exposées à browserleaks.com. "
-            "L'interface Antyx sera verrouillée pendant toute la durée du test.\n\n"
-            "Continuer ?").arg(routeDesc);
-
+            "Firefox ouvrira %1 dans un profil temporaire, %2.\n\n"
+            "%3 pourra mesurer votre empreinte et voir votre IP de sortie. "
+            "Les domaines tiers resteront bloqués. Certains résultats peuvent manquer.\n\n"
+            "Démarrer ce test unique ?").arg(scope, routeDesc, site);
         const auto reply = QMessageBox::question(
-            this,
-            QStringLiteral("Confirmer la vérification BrowserLeaks"),
+            this, QStringLiteral("Vérification externe · %1").arg(site),
             confirmMsg,
             QMessageBox::Yes | QMessageBox::No,
             QMessageBox::No);
@@ -468,29 +573,30 @@ private:
         }
 
         // Bloquer toute interaction avec la fenêtre principale Antyx pendant le test externe.
-        setWindowModality(Qt::ApplicationModal);
+        applyModality(Qt::ApplicationModal);
 
         mode_ = Mode::Online;
         running_ = true;
         stopping_ = false;
-        onlineReceived_ = 0;
-        onlineRows_.clear();
+        online_ = {};
+        online_.provider = provider;
+        siteName_ = site;
         stdoutBuf_.clear();
         resultsTree_->clear();
-        scoreLabel_->setText(QStringLiteral("Vérification BrowserLeaks en cours (0/%1)…").arg(kBrowserLeaksPageCount));
+        scoreLabel_->setText(QStringLiteral("%1 · Mesure en cours…").arg(site));
         scoreLabel_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: #efb16b;"));
-        progressBar_->setRange(0, kBrowserLeaksPageCount);
+        progressBar_->setRange(0, online_.expected());
         progressBar_->setValue(0);
         progressBar_->setVisible(true);
-        setState("running_online", QStringLiteral("Consultation des 24 pages BrowserLeaks en cours…"));
+        setState("running_online", QStringLiteral("Profil temporaire · %1").arg(routeDesc));
         updateControls();
 
         launchProcess(python, {
             QStringLiteral("-I"),
             QStringLiteral("-B"),
             QDir(tempDir_->path()).filePath(QStringLiteral("online_check.py")),
-            QStringLiteral("--browserleaks")
-        }, cleanAntyxEnv(useSocks5 ? socks5Val : QString()), kOnlineTimeoutMs + relayCount * 3000);
+            QStringLiteral("--") + provider
+        }, cleanAntyxEnv(useSocks5 ? socks5Val : QString()), (provider == "browserleaks" ? kOnlineTimeoutMs : 55000) + relayCount * 3000);
 #endif
     }
 
@@ -507,7 +613,7 @@ private:
             if (!running_) return;
             const Mode prevMode = mode_;
             cleanup(false);
-            if (prevMode == Mode::Online) restoreModality();
+            if (prevMode == Mode::Online) applyModality(Qt::NonModal);
             mode_ = Mode::None;
             progressBar_->setVisible(false);
             setScoreError(QStringLiteral("Non concluant — délai dépassé."));
@@ -535,7 +641,7 @@ private:
             if (!running_ || err != QProcess::FailedToStart) return;
             const Mode prevMode = mode_;
             cleanup(false);
-            if (prevMode == Mode::Online) restoreModality();
+            if (prevMode == Mode::Online) applyModality(Qt::NonModal);
             mode_ = Mode::None;
             progressBar_->setVisible(false);
             setScoreError(QStringLiteral("Non concluant — impossible de lancer le script."));
@@ -557,7 +663,7 @@ private:
             const bool userStopped = stopping_;
             const QByteArray captured = stdoutBuf_;
             cleanup(false);
-            if (finishedMode == Mode::Online) restoreModality();
+            if (finishedMode == Mode::Online) applyModality(Qt::NonModal);
             mode_ = Mode::None;
             progressBar_->setVisible(false);
 
@@ -580,7 +686,7 @@ private:
 
     void finalizeLocal(int exitCode, QProcess::ExitStatus exitStatus, const QByteArray& raw) {
         QList<LocalCheck> checks;
-        if (exitStatus != QProcess::NormalExit || exitCode != 0 || !parseLocalJson(raw, checks)) {
+        if (exitStatus != QProcess::NormalExit || exitCode != 0 || !parseLocalJson(raw, checks) || checks.size() != 10) {
             setScoreError(QStringLiteral("Non concluant — aucun score calculé."));
             setState("error", QStringLiteral("Échec du contrôle local hors ligne (Firefox natif requis)."));
             return;
@@ -627,54 +733,47 @@ private:
     }
 
     void processOnlineStdout(const QByteArray& chunk) {
-        if (chunk.isEmpty()) return;
-        if (stdoutBuf_.size() < kMaxStdoutBuf) {
-            stdoutBuf_.append(chunk.left(kMaxStdoutBuf - stdoutBuf_.size()));
+        const auto added = online_.append(chunk);
+        for (const auto& slug : added) {
+            const auto code = online_.codes.value(slug);
+            const auto surface = slug == "screen" ? QStringLiteral("Écran") : browserLeaksPageLabel(slug);
+            QString advice = QStringLiteral("Signal lu sur la page du site.");
+            if (code == "unknown") advice = QStringLiteral("Aucune valeur reconnue. Protection non vérifiée.");
+            if (code == "error") advice = QStringLiteral("La mesure n’a pas abouti.");
+            if (code == "visible") advice = slug == "ip" ? QStringLiteral("Une adresse de sortie est affichée.")
+                : QStringLiteral("Adresse détectée. Origine non vérifiée.");
+            if (code == "signature") advice = QStringLiteral("Signature lisible. Stabilité non vérifiée.");
+            if (code == "dimensions") advice = QStringLiteral("Le site affiche des dimensions.");
+            auto* item = new QTreeWidgetItem(resultsTree_, {surface, verdictLabel(code), advice});
+            item->setToolTip(1, verdictLabel(code));
+            item->setToolTip(2, advice);
+            const bool good = code == "disabled" || code == "geo-off" || code == "denied"
+                              || code == "gpc" || code == "unused";
+            item->setForeground(1, QColor(good ? "#78d66b" : code == "unknown" ? "#9fb0b4" : "#efb16b"));
         }
-        int nl = -1;
-        while ((nl = stdoutBuf_.indexOf('\n')) >= 0) {
-            QByteArray line = stdoutBuf_.left(nl);
-            stdoutBuf_.remove(0, nl + 1);
-            if (line.endsWith('\r')) line.chop(1);
-            if (!line.startsWith("CHECK ")) continue;
-            const QList<QByteArray> parts = line.split(' ');
-            if (parts.size() != 3) continue;
-            const QString slug = QString::fromLatin1(parts[1]);
-            const QString code = QString::fromLatin1(parts[2]);
-            const QString pageName = browserLeaksPageLabel(slug);
-            const QString verdict = verdictLabel(code);
-            if (pageName.isEmpty() || verdict.isEmpty()) continue;
-
-            if (!onlineRows_.contains(slug)) {
-                auto* item = new QTreeWidgetItem(resultsTree_, {pageName, verdict, slug});
-                const bool good = (code == QStringLiteral("disabled") || code == QStringLiteral("geo-off")
-                    || code == QStringLiteral("denied") || code == QStringLiteral("gpc")
-                    || code == QStringLiteral("unused"));
-                const bool warn = (code == QStringLiteral("visible") || code == QStringLiteral("signature")
-                    || code == QStringLiteral("cores") || code == QStringLiteral("error"));
-                if (good) item->setForeground(1, QColor(QStringLiteral("#78d66b")));
-                else if (warn) item->setForeground(1, QColor(QStringLiteral("#efb16b")));
-                else item->setForeground(1, QColor(QStringLiteral("#9fb0b4")));
-                onlineRows_.insert(slug, item);
-                ++onlineReceived_;
-                progressBar_->setValue(onlineReceived_);
-                scoreLabel_->setText(QStringLiteral("Vérification BrowserLeaks : %1/%2 pages…")
-                    .arg(onlineReceived_).arg(kBrowserLeaksPageCount));
-            }
+        if (!added.isEmpty()) {
+            progressBar_->setValue(online_.codes.size());
+            scoreLabel_->setText(QStringLiteral("%1 · %2/%3 contrôles · %4 interprétables")
+                .arg(siteName_).arg(online_.codes.size()).arg(online_.expected()).arg(online_.interpreted()));
         }
     }
 
     void finalizeOnline(int exitCode, QProcess::ExitStatus exitStatus) {
-        if (exitStatus == QProcess::NormalExit && exitCode == 0 && onlineReceived_ == kBrowserLeaksPageCount) {
-            scoreLabel_->setText(QStringLiteral("Vérification BrowserLeaks terminée (%1/%2 pages).")
-                .arg(onlineReceived_).arg(kBrowserLeaksPageCount));
-            scoreLabel_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: #78d66b;"));
-            setState("done", QStringLiteral("Résultats BrowserLeaks affichés (aucune donnée sauvegardée)."));
-        } else {
-            setScoreError(QStringLiteral("Vérification BrowserLeaks incomplète (%1/%2 pages).")
-                .arg(onlineReceived_).arg(kBrowserLeaksPageCount));
-            setState("error", QStringLiteral("Test externe incomplet ou interrompu (aucun faux succès)."));
+        if (exitStatus != QProcess::NormalExit || exitCode || !online_.complete() || !online_.allowed) {
+            setScoreError(QStringLiteral("%1 · Vérification incomplète (%2/%3 contrôles).")
+                .arg(siteName_).arg(online_.codes.size()).arg(online_.expected()));
+            setState("error", QStringLiteral("Connexion absente, parcours incomplet ou résultats invalides."));
+            return;
         }
+        const bool partial = online_.errors || online_.unknown;
+        scoreLabel_->setText(QStringLiteral("%1 · %2/%3 résultats interprétables")
+            .arg(siteName_).arg(online_.interpreted()).arg(online_.expected()));
+        scoreLabel_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: %1;")
+            .arg(partial ? "#efb16b" : "#ece6d8"));
+        setState(partial ? "partial" : "done", QStringLiteral(
+            "Non concluants %1  ·  Erreurs %2  ·  Connexions autorisées %3  ·  Tentatives bloquées %4\n"
+            "Les ressources bloquées peuvent limiter les mesures. Aucun point ajouté au score local.")
+            .arg(online_.unknown).arg(online_.errors).arg(online_.allowed).arg(online_.denied));
     }
 
     void requestStop() {

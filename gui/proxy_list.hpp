@@ -8,11 +8,7 @@
 #include <QStringList>
 #include <QtGlobal>
 
-#if defined(Q_OS_LINUX)
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
+#include "local_file.hpp"
 
 namespace antyx {
 
@@ -92,50 +88,8 @@ inline bool loadProxyListFile(const QString& filePath, QStringList& outEndpoints
     }
 
     QByteArray raw;
-#if defined(Q_OS_LINUX)
-    const QByteArray localPath = QFile::encodeName(filePath);
-    const int fd = ::open(localPath.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) {
-        errorOut = QStringLiteral("Fichier refusé : fichier texte régulier requis.");
-        return false;
-    }
-    struct stat st{};
-    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        ::close(fd);
-        errorOut = QStringLiteral("Fichier refusé : fichier texte régulier requis.");
-        return false;
-    }
-    if (st.st_size <= 0 || st.st_size > kMaxProxyFileBytes) {
-        ::close(fd);
-        errorOut = QStringLiteral("Fichier refusé : taille maximale 8 Kio.");
-        return false;
-    }
-    QFile f;
-    if (!f.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
-        ::close(fd);
-        errorOut = QStringLiteral("Impossible de lire le fichier de relais.");
-        return false;
-    }
-    raw = f.read(kMaxProxyFileBytes + 1);
-#else
-    const QFileInfo fi(filePath);
-    if (!fi.exists() || !fi.isFile() || fi.isSymLink()) {
-        errorOut = QStringLiteral("Fichier refusé : fichier texte régulier requis.");
-        return false;
-    }
-    if (fi.size() <= 0 || fi.size() > kMaxProxyFileBytes) {
-        errorOut = QStringLiteral("Fichier refusé : taille maximale 8 Kio.");
-        return false;
-    }
-    QFile f(filePath);
-    if (!f.open(QIODevice::ReadOnly)) {
-        errorOut = QStringLiteral("Impossible de lire le fichier de relais.");
-        return false;
-    }
-    raw = f.read(kMaxProxyFileBytes + 1);
-#endif
-    if (raw.isEmpty() || raw.size() > kMaxProxyFileBytes || raw.contains('\0')) {
-        errorOut = QStringLiteral("Fichier de relais invalide ou trop volumineux (max 8 Kio).");
+    if (!readRegularLimited(filePath, kMaxProxyFileBytes, raw) || raw.contains('\0')) {
+        errorOut = QStringLiteral("Fichier refusé. Sélectionnez un fichier texte local de 8 Kio au maximum.");
         return false;
     }
 

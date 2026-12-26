@@ -164,6 +164,22 @@ class LinuxLauncherUnitTests(unittest.TestCase):
                             self.launcher.resolve_target(suid_cand)
                         break
 
+    def test_stop_closes_pipes_on_running_and_exited_child(self):
+        # Running process: stop() terminates and closes stdout/stderr pipes cleanly
+        p_run = sp.Popen([*PYTHON, '-c', 'import time; time.sleep(10)'],
+                         stdout=sp.PIPE, stderr=sp.PIPE)
+        self.launcher.stop(p_run)
+        self.assertIsNotNone(p_run.poll())
+        self.assertTrue(p_run.stdout.closed)
+        self.assertTrue(p_run.stderr.closed)
+
+        # Already-exited process: stop() must still close stdout/stderr pipes (no FD leak)
+        p_done = sp.Popen([*PYTHON, '-c', 'pass'], stdout=sp.PIPE, stderr=sp.PIPE)
+        p_done.wait(timeout=5)
+        self.launcher.stop(p_done)
+        self.assertTrue(p_done.stdout.closed)
+        self.assertTrue(p_done.stderr.closed)
+
 
 EXEC_WRAPPER = (
     "import os, sys; "
@@ -251,6 +267,10 @@ class LinuxLauncherLiveXvfbTests(unittest.TestCase):
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait(timeout=5)
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
 
     def _assert_no_orphans(self, sid):
         deadline = time.monotonic() + 3.0
@@ -296,6 +316,46 @@ class LinuxLauncherLiveXvfbTests(unittest.TestCase):
             rc, out, _ = self._run_under_xvfb([str(custom_elf)], expect_ready=True)
             self.assertIn(b'READY', out)
             self.assertEqual(rc, 0)
+
+    def test_xephyr_unexpected_exit_stops_client_without_orphans(self):
+        """Killing Xephyr mid-session must exit 69 cleanly and leave zero orphan processes."""
+        env = dict(os.environ)
+        env['PATH'] = self.search_path
+        cmd = [self.xvfb_run, '-a', *PYTHON, '-c', EXEC_WRAPPER,
+               *PYTHON, str(LAUNCHER_PATH), 'xclock']
+        proc = sp.Popen(cmd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE,
+                        bufsize=0, start_new_session=True)
+        sid = proc.pid
+        try:
+            deadline = time.monotonic() + 18
+            buf = b''
+            ready = False
+            while time.monotonic() < deadline and proc.poll() is None:
+                r, _, _ = select.select([proc.stdout], [], [], 0.2)
+                if r:
+                    chunk = os.read(proc.stdout.fileno(), 256)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    if b'READY' in buf.splitlines():
+                        ready = True
+                        break
+            self.assertTrue(ready, f'READY non reçu (out={buf!r})')
+            xephyr_pids = [pid for pid, comm in _session_processes(sid) if comm == 'Xephyr']
+            self.assertTrue(xephyr_pids, 'Xephyr introuvable dans la session')
+            for xp in xephyr_pids:
+                os.kill(xp, signal.SIGTERM)
+            rc = proc.wait(timeout=8)
+            self.assertEqual(rc, 69)
+            self._assert_no_orphans(sid)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=5)
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
 
     def test_private_display_fit_and_secondary_preserved(self):
         launcher = load_launcher()

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
@@ -255,7 +256,16 @@ public:
         proxyListInfo_->setWordWrap(true);
         proxyListInfo_->setStyleSheet(QStringLiteral("color: #efb16b; font-size: 12px;"));
         proxyListInfo_->setVisible(false);
-        allowCol->addWidget(proxyListInfo_);
+        auto* policyRow = new QHBoxLayout();
+        policyRow->addWidget(proxyListInfo_, 1);
+        pinRelay_ = new QCheckBox(QStringLiteral("Premier relais uniquement"), allowBox_);
+        pinRelay_->setObjectName("appPinRelay");
+        pinRelay_->setToolTip(QStringLiteral(
+            "Si le premier relais est indisponible, la session est refusée ou interrompue. "
+            "Les autres adresses ne sont jamais contactées."));
+        policyRow->addWidget(pinRelay_);
+        allowCol->addLayout(policyRow);
+        connect(pinRelay_, &QCheckBox::toggled, this, [this] { updateControls(); });
 
         connect(route_, &QComboBox::currentIndexChanged, this, [this](int) {
             if (!active_) {
@@ -277,7 +287,8 @@ public:
         domRow->setSpacing(6);
         domainInput_ = new QLineEdit(allowBox_);
         domainInput_->setObjectName(QStringLiteral("appDomainInput"));
-        domainInput_->setMaxLength(253);
+        // Preserve oversized input until validation. Silently truncating it could authorize another name.
+        domainInput_->setMaxLength(1024);
         domainInput_->setPlaceholderText(QStringLiteral("Domaine public exact (ex. example.org)"));
         domainAddBtn_ = new QPushButton(QStringLiteral("Ajouter"), allowBox_);
         domainAddBtn_->setObjectName(QStringLiteral("appDomainAdd"));
@@ -332,7 +343,15 @@ public:
 
         auto* logLbl = new QLabel(QStringLiteral("Activité réseau observée (par domaine)"), netPanel_);
         logLbl->setStyleSheet(QStringLiteral("color: #9fb0b4; font-size: 12px; font-weight: 600;"));
-        netCol->addWidget(logLbl);
+        auto* logHeader = new QHBoxLayout();
+        logHeader->addWidget(logLbl, 1);
+        hideDomains_ = new QCheckBox(QStringLiteral("Masquer les domaines"), netPanel_);
+        hideDomains_->setObjectName("appHideDomains");
+        hideDomains_->setToolTip(QStringLiteral(
+            "Masque les noms dans ce journal. Les compteurs et alertes restent visibles."));
+        logHeader->addWidget(hideDomains_);
+        netCol->addLayout(logHeader);
+        connect(hideDomains_, &QCheckBox::toggled, this, [this] { renderNetLog(); });
 
         relayStatusLabel_ = new QLabel(netPanel_);
         relayStatusLabel_->setObjectName(QStringLiteral("appRelayStatus"));
@@ -378,6 +397,7 @@ public:
         setStyleSheet(QStringLiteral(
             "QDialog { background: #131e21; color: #ece6d8; font-size: 13px; }"
             "QFrame#appConfigCard, QFrame#appNetSection { background: #162327; border: 1px solid #223338; border-radius: 6px; }"
+            "QCheckBox { color: #c8c2b4; font-size: 12px; }"
             "QComboBox, QPushButton, QLineEdit, QListWidget { background: #10191c; color: #ece6d8; border: 1px solid #2c4147; border-radius: 4px; padding: 5px 8px; }"
             "QPushButton { background: #1a2a2f; padding: 5px 12px; }"
             "QPushButton#appStart:enabled { color: #141d20; background: #eab679; border-color: #efb16b; font-weight: 600; }"
@@ -461,7 +481,9 @@ public:
 
     static bool isValidPublicDomain(const QString& raw, QString& normalizedOut) {
         normalizedOut.clear();
-        const QString s = raw.trimmed().toLower();
+        const auto input = raw.trimmed();
+        for (const auto ch : input) if (ch.unicode() > 127) return false;
+        const QString s = input.toLower();
         if (s.isEmpty() || s.size() > 253 || s.startsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char('.'))) {
             return false;
         }
@@ -485,7 +507,10 @@ public:
         if (s == QStringLiteral("localhost") || s.endsWith(QStringLiteral(".localhost")) ||
             s.endsWith(QStringLiteral(".local")) || s.endsWith(QStringLiteral(".internal")) ||
             s.endsWith(QStringLiteral(".lan")) || s.endsWith(QStringLiteral(".arpa")) ||
-            s.endsWith(QStringLiteral(".invalid")) || s.endsWith(QStringLiteral(".test"))) {
+            s.endsWith(QStringLiteral(".invalid")) || s.endsWith(QStringLiteral(".test")) ||
+            s.endsWith(QStringLiteral(".localdomain")) || s.endsWith(QStringLiteral(".intranet")) ||
+            s.endsWith(QStringLiteral(".home")) || s.endsWith(QStringLiteral(".corp")) ||
+            s.endsWith(QStringLiteral(".onion"))) {
             return false;
         }
         normalizedOut = s;
@@ -661,6 +686,7 @@ public:
             return QString();
         }
         if (!importedRelays_.isEmpty()) {
+            if (pinRelay_->isChecked()) return importedRelays_.first();
             return importedRelays_.join(QLatin1Char(','));
         }
         const QString raw = proxy_ ? proxy_->text().trimmed() : QString();
@@ -673,7 +699,10 @@ public:
 
     bool handleLauncherEventLine(const QByteArray& line) {
         const bool ok = parseRelayEventLine(line) || parseNetworkEventLine(line);
-        if (ok) updateControls();
+        if (ok) {
+            refreshNetworkView();
+            updateControls();
+        }
         return ok;
     }
 
@@ -715,6 +744,8 @@ private:
     QLineEdit* proxy_ = nullptr;
     QPushButton* proxyImportBtn_ = nullptr;
     QPushButton* proxyClearBtn_ = nullptr;
+    QCheckBox* pinRelay_ = nullptr;
+    QCheckBox* hideDomains_ = nullptr;
     QLabel* proxyListInfo_ = nullptr;
     QComboBox* netModeCombo_ = nullptr;
     QWidget* allowBox_ = nullptr;
@@ -808,6 +839,7 @@ private:
 
     void clearImportedRelays() {
         importedRelays_.clear();
+        pinRelay_->setChecked(false);
         if (proxyListInfo_) {
             proxyListInfo_->clear();
             proxyListInfo_->setVisible(false);
@@ -847,11 +879,6 @@ private:
 
     void updateNetStatsHeader() {
         if (!netStatsLabel_) return;
-        quint64 totalSent = 0, totalRecv = 0;
-        for (auto it = domainStats_.cbegin(); it != domainStats_.cend(); ++it) {
-            totalSent += it.value().sent;
-            totalRecv += it.value().recv;
-        }
         const QString deniedTxt = deniedCapReached_
             ? QStringLiteral("≥ %1").arg(kMaxDeniedDomains)
             : QString::number(deniedDomains_.size());
@@ -859,8 +886,8 @@ private:
             QStringLiteral("Bloqués : %1  •  Autorisés : %2  •  Cumul ↑ %3 o / ↓ %4 o")
                 .arg(deniedTxt)
                 .arg(allowedConnCount_)
-                .arg(totalSent)
-                .arg(totalRecv));
+                .arg(lastTotalSent_)
+                .arg(lastTotalRecv_));
     }
 
     void notifyState() {
@@ -903,11 +930,14 @@ private:
         proxyClearBtn_->setVisible(socks && hasList);
         proxyClearBtn_->setEnabled(socks && hasList && !active_);
         proxyListInfo_->setVisible(socks && hasList);
+        pinRelay_->setVisible(socks && importedRelays_.size() > 1);
+        pinRelay_->setEnabled(!active_);
         if (socks && hasList) {
             proxyListInfo_->setText(importedRelays_.size() == 1
-                ? QStringLiteral("1 relais importé · arrêt si indisponible · aucune adresse enregistrée")
-                : QStringLiteral("%1 relais importés · dans l’ordre du fichier · arrêt si tous échouent")
-                      .arg(importedRelays_.size()));
+                ? QStringLiteral("1 relais · arrêt si indisponible")
+                : pinRelay_->isChecked()
+                ? QStringLiteral("Relais 1 sur %1 · arrêt en cas de panne").arg(importedRelays_.size())
+                : QStringLiteral("%1 relais · relève dans l’ordre du fichier").arg(importedRelays_.size()));
         }
         allowBox_->setVisible(allowMode && !active_);
         const bool hasRow = allowList_->currentRow() >= 0;
@@ -1127,7 +1157,6 @@ private:
                     }
                 }
                 if (evictIdx < 0 && !isAllowedEvent) {
-                    updateNetStatsHeader();
                     return true;
                 }
                 if (evictIdx < 0) evictIdx = 0;
@@ -1142,24 +1171,26 @@ private:
         const quint64 newRecv = (std::max)(prev.recv, recv);
         domainStats_[domain] = DomainStats{label, newSent, newRecv, prev.isAllowed || isAllowedEvent};
 
-        quint64 totalSent = 0, totalRecv = 0;
-        for (auto it = domainStats_.cbegin(); it != domainStats_.cend(); ++it) {
-            totalSent += it.value().sent;
-            totalRecv += it.value().recv;
-        }
-        if (netGraph_) {
-            const quint64 dSent = (totalSent >= lastTotalSent_) ? (totalSent - lastTotalSent_) : 0;
-            const quint64 dRecv = (totalRecv >= lastTotalRecv_) ? (totalRecv - lastTotalRecv_) : 0;
-            if (dSent > 0 || dRecv > 0) netGraph_->addDelta(dSent, dRecv);
-        }
-        lastTotalSent_ = totalSent;
-        lastTotalRecv_ = totalRecv;
-        updateNetStatsHeader();
-        renderNetLog();
+        const auto dSent = newSent - prev.sent;
+        const auto dRecv = newRecv - prev.recv;
+        lastTotalSent_ += dSent;
+        lastTotalRecv_ += dRecv;
+        if (netGraph_ && (dSent || dRecv)) netGraph_->addDelta(dSent, dRecv);
         return true;
     }
 
+    void refreshNetworkView() {
+        updateNetStatsHeader();
+        renderNetLog();
+    }
+
     void renderNetLog() {
+        if (hideDomains_->isChecked()) {
+            netLog_->clear();
+            netLog_->hide();
+            return;
+        }
+        netLog_->show();
         QStringList lines;
         lines.reserve(domainOrder_.size());
         for (const QString& dom : domainOrder_) {
@@ -1214,6 +1245,8 @@ private:
             }
             handleStdoutLine(line);
         }
+        // One repaint per batch from the launcher, even for a burst of denied connections.
+        refreshNetworkView();
     }
 
     void startApp() {
@@ -1253,7 +1286,7 @@ private:
             return;
         }
         const QString socksEnvValue = *selectedRoute;
-        const bool usingRelayList = useProxy && !importedRelays_.isEmpty();
+        const bool usingRelayList = useProxy && socksEnvValue.contains(QLatin1Char(','));
         QStringList allowDomains;
         const bool isCustomProxyTarget = !isFirefoxCanonical(launchArg);
         const bool allowMode = filteredProfile();

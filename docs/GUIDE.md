@@ -62,7 +62,9 @@ Dans **Lancer**, choisissez **Strict**, puis **Importer une liste…**. Le champ
 - Ajoutez les domaines autorisés puis démarrez. Antyx sélectionne le premier relais qui accepte la négociation SOCKS5 sans authentification. Cela ne garantit pas que la destination soit joignable.
 - À la détection d’une panne, les ouvertures sont bloquées et les tunnels existants sont fermés. Antyx teste les relais suivants dans l’ordre et revient en tête de liste si nécessaire. L’application doit rouvrir ses connexions. Ne renvoyez pas une opération sensible sans en vérifier le résultat.
 - Si aucun autre relais ne répond, la session s’arrête. Le refus explicite d’une destination par un relais est respecté. Il ne déclenche aucun nouvel essai. Un changement de relais peut modifier votre IP publique.
-- **Effacer** revient à la saisie manuelle. L’import est temporaire. Le fichier d’origine reste sur votre disque. Le test externe BrowserLeaks, sur confirmation séparée, reprend la route sélectionnée au moment du test.
+- **Effacer** revient à la saisie manuelle. L’import est temporaire. Le fichier d’origine reste sur votre disque. Chaque test externe reprend la route sélectionnée au moment de la confirmation.
+- **Premier relais uniquement** apparaît avec plusieurs relais. Si cette option est cochée, seul le premier relais est transmis au lanceur et au test externe. Même au démarrage, une panne interrompt la tentative sans essayer les autres.
+- **Masquer les domaines** remplace les noms dans le tableau de bord de la session. Les compteurs restent visibles. Cette option ne modifie ni le réseau ni le traitement temporaire des noms en mémoire.
 
 ![Firefox sur Mint avec les tentatives bloquées au démarrage](firefox-filter.png)
 
@@ -79,7 +81,7 @@ ainsi que le [bilan d’observation BrowserLeaks](security/browserleaks.md).
 
 Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr et xwininfo.
 Sous Mint, les paquets correspondants incluent `bubblewrap`, `xserver-xephyr`
-et `x11-utils`. Le test optionnel **BrowserLeaks** requiert en outre
+et `x11-utils`. Les tests en ligne requièrent en outre
 `python3-tk` et `libxtst6`. Le lancement échoue si le confinement ou l’écran ne
 peut pas être créé. Aucun programme n’est relancé directement sur l’hôte.
 
@@ -144,13 +146,21 @@ Sous Linux, trois outils sont accessibles dans **Journal et diagnostic**
   **Limites** : aucune promesse d’anonymat absolu ; le signal GPC reste
   déclaratif ; la disponibilité de l’API `sendBeacon` ne prouve aucun envoi
   observé (limiter les domaines autorisés).
-- **Vérifier sur BrowserLeaks** (bouton optionnel dans le dialogue de
-  confidentialité) : après **accord explicite**, consulte les **24 pages** de
-  `browserleaks.com` (et sous-domaines `tls*`, `quic`, ~2 min) via la connexion
-  du PC ou le proxy **SOCKS5** configuré (sans repli direct). Refusé si une
-  session est déjà active ; **ne pas interagir avec l’écran d’audit** pendant le
-  parcours automatisé (l’interface Antyx est verrouillée). Requiert `python3-tk`
-  et `libxtst6`. Voir [docs/security/browserleaks.md](security/browserleaks.md).
+### Comparer avec un site externe
+
+Dans **Outils → Tester la confidentialité**, laissez le contrôle local se terminer. Choisissez un site dans **Test externe**, cliquez sur **Vérifier en ligne…** puis vérifiez la destination et la sortie réseau indiquées. Par défaut, la réponse est **Non**. Chaque confirmation ouvre une session Firefox temporaire indépendante. Une session déjà active empêche le démarrage du test externe.
+
+| Site | Ce qu’Antyx cherche sur les pages |
+|---|---|
+| [BrowserLeaks](https://browserleaks.com/) | 24 pages, environ deux minutes. Voir le [bilan détaillé](security/browserleaks.md). |
+| [IPLeak](https://ipleak.net/) | Adresse de sortie, adresses WebRTC et DNS, dimensions d’écran |
+| [BrowserScan](https://www.browserscan.net/) | Adresse de sortie, WebRTC, signature Canvas, dimensions d’écran |
+| [Pixelscan](https://pixelscan.net/fingerprint-check) | Adresse de sortie, signature Canvas, dimensions d’écran |
+| [Whoer](https://whoer.net/) | Adresse de sortie, adresses WebRTC et DNS, dimensions d’écran |
+
+Le site voit votre IP de sortie et peut relever votre empreinte. Pour les quatre contrôles sur une page, seul le nom d’hôte indiqué est autorisé sur le port 443. Une page peut rester incomplète si elle dépend d’autres serveurs. Ne touchez pas à l’écran privé pendant la mesure. **Arrêter** interrompt la session.
+
+**Non concluant** signifie qu’Antyx n’a pas reconnu de valeur explicite. Une adresse affichée ne permet pas à elle seule d’identifier une fuite. Les refus comptabilisent aussi des requêtes de fond de Firefox. Les mesures externes ne modifient jamais le score local. [Méthode et limites](REVUE.md).
 
 Pour tester les parcours complets sur Linux après compilation :
 

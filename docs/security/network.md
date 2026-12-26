@@ -49,7 +49,10 @@ ne figure pas nécessairement dans le journal.
   une sonde périodique (~2 s) surveille la disponibilité du proxy ; en cas de
   perte ou d’erreur transport/protocole, la passerelle ferme tous les tunnels et
   refuse les ouvertures pendant la bascule. Chaque relais suivant dispose de 3 secondes
-  pour la négociation de contrôle. Aucun flux interrompu n’est rejoué. Une réponse
+  pour la négociation de contrôle. La connexion à une destination dispose de
+  8 secondes au total pour le transport TCP et toute la négociation SOCKS5.
+  Le réglage **Premier relais uniquement** réduit la liste transmise à un seul
+  relais, y compris lors des contrôles externes. Aucun flux interrompu n’est rejoué. Une réponse
   SOCKS5 valide refusant la destination ne déclenche pas de bascule. Sans relais
   disponible, la passerelle quitte avec le code `69`. **Limites** : un proxy SOCKS5 fiable
   est requis, la détection d’une coupure par sonde périodique n’est pas
@@ -66,7 +69,7 @@ ne figure pas nécessairement dans le journal.
   passerelle provoque l’arrêt de la boîte. Le contrôle des processus est distinct
   du blocage réseau, assuré par la séparation du réseau et la fermeture du relais.
 
-## Contrôle de confidentialité et vérification BrowserLeaks
+## Contrôle de confidentialité et tests externes
 
 - **Contrôle local hors ligne (`tools/privacy_check.py`, `gui/privacy_dialog.hpp`)** :
   accessible depuis le bouton **Tester confidentialité** (à côté de **Tester
@@ -89,10 +92,23 @@ ne figure pas nécessairement dans le journal.
   Antyx est verrouillée jusqu’à l’arrêt). Seuls des verdicts fixes sont affichés,
   sans faux succès si le parcours est incomplet.
 
+- **IPLeak, BrowserScan, Pixelscan et Whoer** disposent chacun d’une destination
+  fixe. Chaque test exige une confirmation distincte. Il ouvre la page choisie
+  dans un profil neuf et attend 14 secondes après la navigation. L’observateur
+  exige l’URL HTTPS attendue avant d’interpréter un champ. Les redirections,
+  les traductions et les champs absents peuvent rendre la mesure non concluante.
+  L’observateur ne transmet que des codes prédéfinis. Les compteurs de refus et
+  d’autorisations proviennent des événements du relais, sans lien garanti entre
+  une tentative particulière et une mesure.
+- **Limite de portée**. Une règle de domaine contrôle le nom demandé au relais,
+  pas le chemin de l’URL ni le contenu TLS. Un site autorisé peut charger
+  plusieurs ressources du même hôte. Aucun test ne donne accès automatiquement
+  à des domaines supplémentaires, au micro, à la caméra ou à la position précise.
+
 ## Reproduire les essais
 
-Depuis la racine, avec les dépendances Linux du README (`g++`, `Xvfb`, `xauth` ;
-`python3-tk` et `libxtst6` pour BrowserLeaks), exécuter ces commandes. Les tests
+Depuis la racine, avec les dépendances Linux du guide (`g++`, `Xvfb`, `xauth` ;
+`python3-tk` et `libxtst6` pour les tests en ligne), exécuter ces commandes. Les tests
 automatisés ne contactent aucun site public.
 
 ```sh
@@ -126,3 +142,6 @@ SOCKS5) et doit être effectué uniquement avec une destination autorisée.
 ### Relève des proxys
 
 `tests/test_failover.py` vérifie le changement de relais sous charge, le retour en début de liste et le refus d’une destination. `tests/test_relay_session.py` teste le lanceur graphique sur un affichage privé face à une panne, une annulation et une liste invalide. Les deux utilisent la boucle locale uniquement.
+
+
+Les essais de `tests/test_socks_limits.py` vérifient les délais globaux, les réponses fragmentées ou invalides et les connexions en attente. `tests/test_online_check.py` vérifie les périmètres, les redirections, les champs incomplets et la suppression des valeurs brutes sur des textes de test hors ligne.

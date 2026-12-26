@@ -35,7 +35,7 @@ CHUNK_SIZE = 16384
 
 LOCAL_TLDS = frozenset({
     'localhost', 'local', 'localdomain', 'internal', 'arpa',
-    'lan', 'home', 'corp', 'intranet', 'invalid', 'onion',
+    'lan', 'home', 'corp', 'intranet', 'invalid', 'onion', 'test',
 })
 
 NON_PUBLIC_IPV4_NETS = (
@@ -65,12 +65,6 @@ def _validate_public_domain(domain: str) -> str:
         raise ValueError('domain must be lowercase ASCII')
     if domain.startswith('.') or domain.endswith('.') or '..' in domain:
         raise ValueError('invalid domain dots')
-    try:
-        ipaddress.ip_address(domain)
-        raise ValueError('IP literal refused')
-    except ValueError as exc:
-        if str(exc) == 'IP literal refused':
-            raise
     labels = domain.split('.')
     if len(labels) < 2:
         raise ValueError('single-label host refused')
@@ -82,8 +76,8 @@ def _validate_public_domain(domain: str) -> str:
         if not all(('a' <= c <= 'z') or ('0' <= c <= '9') or c == '-' for c in label):
             raise ValueError('invalid label character')
     tld = labels[-1]
-    if tld.isdigit() or tld in LOCAL_TLDS:
-        raise ValueError('local or numeric TLD refused')
+    if len(tld) < 2 or not tld.isalpha() or tld in LOCAL_TLDS:
+        raise ValueError('unsupported or local TLD')
     return domain
 
 
@@ -174,110 +168,62 @@ class Socks5ReplyError(Exception):
         self.code = code
 
 
-async def _socks5_handshake_noauth(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, timeout: float):
-    writer.write(b'\x05\x01\x00')
-    await asyncio.wait_for(writer.drain(), timeout=timeout)
-    resp = await asyncio.wait_for(reader.readexactly(2), timeout=timeout)
-    if resp != b'\x05\x00':
-        raise Socks5FatalError('SOCKS5 no-auth handshake rejected')
-
-
-async def socks5_probe(proxy_host: str, proxy_port: int, timeout: float = SOCKS5_PROBE_TIMEOUT) -> None:
-    """Strict absolute-timeout RFC 1928 no-auth probe (<= timeout seconds total)."""
+async def _negotiate_socks5(host, port, timeout, request=None):
+    """One absolute budget covers the TCP open, greeting and optional CONNECT."""
     writer = None
 
-    async def _do_probe():
+    async def exchange():
         nonlocal writer
-        deadline = time.monotonic() + timeout
-        rem = max(0.01, deadline - time.monotonic())
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host=proxy_host, port=proxy_port, family=socket.AF_INET),
-            timeout=rem,
-        )
-        rem = max(0.01, deadline - time.monotonic())
-        await _socks5_handshake_noauth(reader, writer, rem)
+        reader, writer = await asyncio.open_connection(host=host, port=port, family=socket.AF_INET)
+        writer.write(b'\x05\x01\x00')
+        await writer.drain()
+        if await reader.readexactly(2) != b'\x05\x00':
+            raise Socks5FatalError('SOCKS5 no-auth handshake rejected')
+        if request is None:
+            return
+
+        writer.write(request)
+        await writer.drain()
+        version, reply, reserved, kind = await reader.readexactly(4)
+        if version != 5 or reserved or reply > 8:
+            raise Socks5FatalError('invalid SOCKS5 reply')
+        if kind == 3:
+            size = (await reader.readexactly(1))[0]
+        else:
+            size = {1: 4, 4: 16}.get(kind)
+        if not size:
+            raise Socks5FatalError('invalid SOCKS5 bound address')
+        await reader.readexactly(size + 2)
+        if reply:
+            raise Socks5ReplyError(reply)
+        return reader, writer
 
     try:
-        await asyncio.wait_for(_do_probe(), timeout=timeout)
+        pair = await asyncio.wait_for(exchange(), timeout)
+        if pair is not None:
+            writer = None  # The caller now owns this connection.
+        return pair
     except Socks5FatalError:
         raise
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
-        raise Socks5FatalError('SOCKS5 probe failed') from exc
+        raise Socks5FatalError('SOCKS5 transport error') from exc
     finally:
         if writer is not None:
-            try:
-                if writer.transport is not None:
-                    writer.transport.abort()
-                else:
-                    writer.close()
-            except OSError:
-                pass
+            writer.transport.abort()
+
+
+async def socks5_probe(proxy_host: str, proxy_port: int, timeout: float = SOCKS5_PROBE_TIMEOUT) -> None:
+    await _negotiate_socks5(proxy_host, proxy_port, timeout)
 
 
 async def socks5_connect_domain(proxy_host: str, proxy_port: int, domain: str, port: int,
                                 timeout: float = CONNECT_TIMEOUT):
-    """Connect through SOCKS5 (no-auth) using ATYP=DOMAINNAME (0x03) — zero local DNS."""
-    dom_bytes = domain.encode('ascii')
-    if not dom_bytes or len(dom_bytes) > 253:
-        raise ValueError('invalid domain for SOCKS5')
-    writer = None
-    try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host=proxy_host, port=proxy_port, family=socket.AF_INET),
-            timeout=timeout,
-        )
-        await _socks5_handshake_noauth(reader, writer, timeout)
-        req = b'\x05\x01\x00\x03' + bytes([len(dom_bytes)]) + dom_bytes + struct.pack('!H', port)
-        writer.write(req)
-        await asyncio.wait_for(writer.drain(), timeout=timeout)
-
-        hdr = await asyncio.wait_for(reader.readexactly(4), timeout=timeout)
-        ver, rep, rsv, atyp = hdr[0], hdr[1], hdr[2], hdr[3]
-        if ver != 5 or rsv != 0:
-            raise Socks5FatalError('invalid SOCKS5 reply header')
-        if atyp == 1:
-            await asyncio.wait_for(reader.readexactly(6), timeout=timeout)
-        elif atyp == 3:
-            alen = (await asyncio.wait_for(reader.readexactly(1), timeout=timeout))[0]
-            await asyncio.wait_for(reader.readexactly(alen + 2), timeout=timeout)
-        elif atyp == 4:
-            await asyncio.wait_for(reader.readexactly(18), timeout=timeout)
-        else:
-            raise Socks5FatalError('invalid SOCKS5 reply ATYP')
-
-        if rep != 0:
-            raise Socks5ReplyError(rep)
-        return reader, writer
-    except (Socks5FatalError, Socks5ReplyError):
-        if writer is not None:
-            try:
-                if writer.transport is not None:
-                    writer.transport.abort()
-                else:
-                    writer.close()
-            except OSError:
-                pass
-        raise
-    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
-        if writer is not None:
-            try:
-                if writer.transport is not None:
-                    writer.transport.abort()
-                else:
-                    writer.close()
-            except OSError:
-                pass
-        raise Socks5FatalError('SOCKS5 transport error') from exc
-    except BaseException:
-        if writer is not None:
-            try:
-                if writer.transport is not None:
-                    writer.transport.abort()
-                else:
-                    writer.close()
-            except OSError:
-                pass
-        raise
+    """ATYP=DOMAINNAME delegates resolution to the selected relay."""
+    name = _validate_public_domain(domain).encode('ascii')
+    if port != 443:
+        raise ValueError('only port 443 allowed')
+    request = b'\x05\x01\x00\x03' + bytes([len(name)]) + name + struct.pack('!H', port)
+    return await _negotiate_socks5(proxy_host, proxy_port, timeout, request)
 
 
 def sanitize_event_domain(raw: str) -> str:

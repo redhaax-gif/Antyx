@@ -289,6 +289,37 @@ class _PrivateDisplayFit:
             self.dpy = None
 
 
+def _watch_private_display(display, cookie):
+    """Xlib can terminate its process on disconnect. Keep the supervisor independent."""
+    fit = _PrivateDisplayFit(_load_libx11(), display, cookie)
+    if not fit.dpy:
+        return 69
+    # Wait for changes to the private root window rather than inspecting every
+    # client every 80 ms. A periodic refresh also recovers missed notifications.
+    fit.x11.XConnectionNumber.argtypes = [ctypes.c_void_p]
+    fit.x11.XConnectionNumber.restype = ctypes.c_int
+    fd = fit.x11.XConnectionNumber(fit.dpy)
+    ready = False
+    while True:
+        if fit.sync() and not ready:
+            print('READY', flush=True)
+            ready = True
+        if not fit.x11.XPending(fit.dpy):
+            select.select([fd], [], [], 1 if ready else 0.1)
+        time.sleep(0.02)
+
+
+def _start_display_watcher(display, cookie, tmp):
+    # This internal entry point inherits no host display, application or proxy settings.
+    code = ("import runpy,sys; watch=runpy.run_path(sys.argv[1])['_watch_private_display'];"
+            "sys.exit(watch(sys.argv[2], sys.argv[3]))")
+    return sp.Popen(['/usr/bin/python3', '-I', '-B', '-c', code,
+                     str(Path(__file__).resolve()), display, str(cookie)],
+                    cwd=tmp, env={'LANG': 'C.UTF-8'}, stdin=sp.DEVNULL,
+                    stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0,
+                    close_fds=True, preexec_fn=child_guard)
+
+
 @dataclass(frozen=True)
 class Target:
     host_path: str
@@ -423,13 +454,83 @@ def auth_file(path):
 
 
 def stop(p):
-    if p is not None and p.poll() is None:
-        p.terminate()
+    if p is None:
+        return
+    try:
+        if p.poll() is None:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+            try:
+                p.wait(timeout=1.5)
+            except sp.TimeoutExpired:
+                try:
+                    p.kill()
+                except OSError:
+                    pass
+                try:
+                    p.wait(timeout=2)
+                except sp.TimeoutExpired:
+                    pass
+    finally:
+        for stream in (getattr(p, 'stdout', None), getattr(p, 'stderr', None)):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+
+def _write_stdout_line(text: str) -> bool:
+    data = (text + '\n').encode('ascii')
+    view = memoryview(data)
+    written = 0
+    deadline = time.monotonic() + 2.0
+    while written < len(data):
         try:
-            p.wait(timeout=1)
-        except sp.TimeoutExpired:
-            p.kill()
-            p.wait()
+            n = os.write(1, view[written:])
+            if n <= 0:
+                return False
+            written += n
+        except BlockingIOError:
+            if stopping or time.monotonic() >= deadline:
+                return False
+            select.select([], [1], [], 0.05)
+        except OSError:
+            return False
+    return True
+
+
+def _drain_gateway(gateway, pending: bytes):
+    """Drain available non-blocking bytes from gateway.stdout.
+    Returns (ok, new_pending, eof).
+    """
+    eof = False
+    # Keep cancellation and display monitoring responsive even if the pipe never goes idle.
+    for _ in range(16):
+        if stopping:
+            break
+        try:
+            chunk = gateway.stdout.read(4096)
+        except BlockingIOError:
+            break
+        except OSError:
+            return False, pending, True
+        if chunk is None:
+            break
+        if chunk == b'':
+            eof = True
+            break
+        *records, pending = (pending + chunk).split(b'\n')
+        if len(pending) > 512:
+            return False, pending, eof
+        for record in records:
+            if not record.startswith(b'EVENT ') or not record.isascii() or len(record) > 512:
+                return False, pending, eof
+            if not _write_stdout_line(record.decode('ascii')):
+                return False, pending, eof
+    return True, pending, eof
 
 
 def command(target, display, cookie, target_fd=None):
@@ -531,8 +632,9 @@ def run(raw_arg, on_display=None):
                     endpoint = Path(tmp) / 'connect'
                     gateway = sp.Popen(
                         ['/usr/bin/python3', '-I', '-B', str(Path(__file__).with_name('gateway.py')),
-                         str(endpoint)], env=gateway_env, stdin=sp.DEVNULL,
-                        stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0, preexec_fn=child_guard)
+                         str(endpoint)], env=gateway_env, cwd=tmp, stdin=sp.DEVNULL,
+                        stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0,
+                        close_fds=True, preexec_fn=child_guard)
                     # Allow bounded sequential probes without making cancellation wait for a dead relay.
                     count = min(16, 1 + gateway_env.get('ANTYX_SOCKS5', '').count(','))
                     until = time.monotonic() + (4 if count == 1 else 5 + 3 * count)
@@ -561,7 +663,8 @@ def run(raw_arg, on_display=None):
                 sock = Path('/tmp/.X11-unix/X' + display)
                 if not sock.is_socket() or sock.stat().st_uid != os.getuid():
                     return 69
-                fit = _PrivateDisplayFit(x11, display, cookie)
+                if x11:
+                    fit = _start_display_watcher(display, cookie, tmp)
                 pass_fds = (target_fd,) if target_fd is not None else ()
                 args = command(target, display, cookie, target_fd=target_fd)
                 if gateway:
@@ -583,56 +686,57 @@ def run(raw_arg, on_display=None):
                 ready = False
                 while not stopping and server.poll() is None and client.poll() is None:
                     if gateway:
-                        if gateway.poll() is not None:
+                        ok_gw, pending, gw_eof = _drain_gateway(gateway, pending)
+                        if not ok_gw or gw_eof or gateway.poll() is not None:
                             return 69
-                        chunk = gateway.stdout.read(4096)
-                        if chunk == b'':
+                    if fit is not None:
+                        if fit.poll() is not None:
                             return 69
-                        if chunk:
-                            *records, pending = (pending + chunk).split(b'\n')
-                            if len(pending) > 512:
+                        if not ready and select.select([fit.stdout], [], [], 0)[0]:
+                            if fit.stdout.readline(16).strip() != b'READY' or not _write_stdout_line('READY'):
                                 return 69
-                            for record in records:
-                                if not record.startswith(b'EVENT ') or len(record) > 512:
-                                    return 69
-                                print(record.decode('ascii'), flush=True)
-                    if fit and fit.dpy:
-                        if fit.sync() and not ready:
                             ready = True
-                            print('READY', flush=True)
                     elif not ready:
                         if time.monotonic() >= until:
                             return 69
+                        xenv = {
+                            'DISPLAY': ':' + display,
+                            'XAUTHORITY': str(cookie),
+                            'LANG': 'C.UTF-8',
+                            'LC_ALL': 'C.UTF-8',
+                        }
                         listing = sp.run(['/usr/bin/xwininfo', '-root', '-tree'],
-                                         env={'DISPLAY': ':' + display, 'XAUTHORITY': str(cookie)},
-                                         stdout=sp.PIPE, stderr=sp.DEVNULL, close_fds=True,
-                                         timeout=1, check=True)
-                        for line in listing.stdout.splitlines():
-                            parts = line.split()
-                            if not parts or not parts[0].startswith(b'0x'):
-                                continue
-                            if target.alias and target.alias.encode() not in line.lower():
-                                continue
-                            win = sp.run(['/usr/bin/xwininfo', '-id', parts[0]],
-                                         env={'DISPLAY': ':' + display, 'XAUTHORITY': str(cookie)},
-                                         stdout=sp.PIPE, stderr=sp.DEVNULL, close_fds=True, timeout=1)
-                            if b'Map State: IsViewable' in win.stdout:
-                                ready = True
-                                print('READY', flush=True)
-                                break
+                                         env=xenv, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                                         close_fds=True, timeout=1)
+                        if listing.returncode == 0:
+                            for line in listing.stdout.splitlines():
+                                parts = line.split()
+                                if not parts or not parts[0].startswith(b'0x'):
+                                    continue
+                                if target.alias and target.alias.encode() not in line.lower():
+                                    continue
+                                win = sp.run(['/usr/bin/xwininfo', '-id', parts[0]],
+                                             env=xenv, stdout=sp.PIPE, stderr=sp.DEVNULL,
+                                             close_fds=True, timeout=1)
+                                if win.returncode == 0 and b'Map State: IsViewable' in win.stdout:
+                                    ready = True
+                                    if not _write_stdout_line('READY'):
+                                        return 69
+                                    break
                     if not ready and time.monotonic() >= until:
                         return 69
                     time.sleep(.08)
+                if gateway and not stopping:
+                    _drain_gateway(gateway, pending)
                 if stopping:
                     return 0
                 if not ready or server.poll() is not None:
                     return 69
                 return 0 if client.returncode == 0 else 69
             finally:
-                if fit is not None:
-                    fit.close()
                 stop(gateway)
                 stop(client)
+                stop(fit)
                 stop(server)
     finally:
         if target_fd is not None:
