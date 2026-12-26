@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QStringList>
 #include <QTabWidget>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
 
@@ -56,7 +57,8 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     const bool diagnostic = qgetenv("ANTYX_TEST_LINUX") == "1";
     const bool testPrivacy = qgetenv("ANTYX_TEST_PRIVACY") == "1";
-    QTimer::singleShot((diagnostic || testPrivacy) ? 60000 : 10000, &app, [] {
+    const bool testAudit = qgetenv("ANTYX_TEST_AUDIT") == "1";
+    QTimer::singleShot((diagnostic || testPrivacy || testAudit) ? 90000 : 10000, &app, [] {
         qCritical() << "Délai global dépassé";
         std::_Exit(EXIT_FAILURE);
     });
@@ -93,10 +95,11 @@ int main(int argc, char **argv)
     auto *resumePerms = fenetre.findChild<QLabel *>("permissionsSummary");
     auto *controle = fenetre.findChild<QAction *>("isolationCheck");
     auto *confidentialite = fenetre.findChild<QAction *>("privacyCheck");
+    auto *centreAudit = fenetre.findChild<QAction *>("auditCenter");
     auto *sandboxie = fenetre.findChild<QAction *>("sandboxieStatus");
 
     VERIFIER(arbre && recherche && titre && journal && lancerBoite
-             && badgeSession && resumePerms && controle && confidentialite && sandboxie,
+             && badgeSession && resumePerms && controle && confidentialite && centreAudit && sandboxie,
              "Composant principal absent");
 
     // Contrôles de mise en page compacte et de ressources.
@@ -155,9 +158,117 @@ int main(int argc, char **argv)
     VERIFIER(lancerBoite->isEnabled(), "Lancer en boîte indisponible sous Linux");
     VERIFIER(controle->isEnabled(), "Diagnostic Linux indisponible sous Linux");
     VERIFIER(confidentialite->isEnabled(), "Contrôle confidentialité indisponible sous Linux");
+    VERIFIER(centreAudit->isEnabled(), "Centre d'audit indisponible sous Linux");
     VERIFIER(fenetre.findChild<QPushButton *>("runPrivacyBtn") != nullptr,
              "Bouton Tester confidentialité absent");
+    VERIFIER(fenetre.findChild<QPushButton *>("runAuditBtn") != nullptr,
+             "Bouton Centre d'audit absent");
     VERIFIER(!sandboxie->isEnabled(), "Diagnostic Sandboxie activé sous Linux");
+
+    // Validation du Centre d'audit : parseur JSON, suspension score critique, filtres, régression et exports.
+    {
+        AuditCenterDialog::AuditReport rep1;
+        const QByteArray jsonCrit = R"({
+            "version":"1.0","mode":"full","score":92,"coverage":88,"confidence":"élevée",
+            "verdict":"Échec critique détecté","critical":false,
+            "checks":[
+                {"id":"iso.net","category":"Isolation","name":"Réseau coupé","status":"fail","critical":true,
+                 "method":"probe_net","expected":"blocked","observed":"packet <script>","advice":"Bloquer le réseau","limits":"local","duration_ms":12},
+                {"id":"priv.gpc","category":"Confidentialité","name":"Signal GPC","status":"pass","critical":false,
+                 "method":"pref","expected":"1","observed":"1","advice":"OK","limits":"navigateur","duration_ms":5}
+            ]
+        })";
+        VERIFIER(AuditCenterDialog::parseAuditJson(jsonCrit, rep1), "Parseur JSON audit échoué");
+        VERIFIER(rep1.hasCriticalIssue() && !rep1.score.has_value(),
+                 "Le score chiffré doit être suspendu si un contrôle critique échoue");
+
+        AuditCenterDialog::AuditReport badRep;
+        VERIFIER(!AuditCenterDialog::parseAuditJson(R"({"version":"1.0","mode":"bad"})", badRep),
+                 "Mode audit invalide accepté à tort");
+
+        centreAudit->trigger();
+        QApplication::processEvents();
+        auto *auditDlg = dynamic_cast<AuditCenterDialog *>(fenetre.findChild<QDialog *>("auditDialog"));
+        VERIFIER(auditDlg && auditDlg->isVisible(), "Dialogue Centre d'audit non ouvert");
+        VERIFIER(auditDlg->loadReport(rep1), "Chargement rapport 1 échoué");
+        auto *auditScore = auditDlg->findChild<QLabel *>("auditScore");
+        auto *auditTree = auditDlg->findChild<QTreeWidget *>("auditTree");
+        auto *auditDetail = auditDlg->findChild<QPlainTextEdit *>("auditDetail");
+        auto *auditLvl = auditDlg->findChild<QComboBox *>("auditDetailLevel");
+        auto *auditReg = auditDlg->findChild<QLabel *>("auditRegression");
+        VERIFIER(auditScore && auditTree && auditDetail && auditLvl && auditReg,
+                 "Composants Centre d'audit absents");
+        VERIFIER(auditScore->text().contains("suspendu", Qt::CaseInsensitive),
+                 "Score non suspendu à l'affichage sur contrôle critique en échec");
+        VERIFIER(auditTree->topLevelItemCount() >= 2
+                 && auditTree->topLevelItem(0)->text(0).contains("Échecs prioritaires"),
+                 "Regroupement Échecs prioritaires absent en tête");
+
+        // Niveaux Simple / Avancé / Expert
+        auditLvl->setCurrentIndex(auditLvl->findData("expert"));
+        QApplication::processEvents();
+        VERIFIER(auditDetail->toPlainText().contains("iso.net")
+                 && auditDetail->toPlainText().contains("probe_net"),
+                 "Vue expert incomplète");
+
+        // Comparaison régression en mémoire par ID (iso.net corrigé, priv.gpc régressé)
+        AuditCenterDialog::AuditReport rep2;
+        const QByteArray jsonOk = R"({
+            "version":"1.0","mode":"quick","score":75,"coverage":90,"confidence":"moyenne",
+            "verdict":"Acceptable","critical":false,
+            "checks":[
+                {"id":"iso.net","category":"Isolation","name":"Réseau coupé","status":"pass","critical":true,
+                 "method":"probe_net","expected":"blocked","observed":"blocked","advice":"OK","limits":"local","duration_ms":8},
+                {"id":"priv.gpc","category":"Confidentialité","name":"Signal GPC","status":"fail","critical":false,
+                 "method":"pref","expected":"1","observed":"0","advice":"Activer GPC","limits":"navigateur","duration_ms":4}
+            ]
+        })";
+        VERIFIER(AuditCenterDialog::parseAuditJson(jsonOk, rep2) && rep2.score.has_value() && *rep2.score == 75,
+                 "Parseur rapport 2 invalide");
+        VERIFIER(auditDlg->loadReport(rep2), "Chargement rapport 2 échoué");
+        VERIFIER(auditScore->text().contains("75/100"), "Score 75/100 attendu sans échec critique");
+        VERIFIER(auditReg->text().contains("1 régression") && auditReg->text().contains("1 corrigé"),
+                 "Comparaison régression en mémoire incorrecte :" << auditReg->text());
+
+        // Exports JSON / HTML / PDF vers dossier temporaire (champs sûrs + échappement HTML)
+        QTemporaryDir expDir;
+        VERIFIER(expDir.isValid(), "QTemporaryDir export invalide");
+        const QString jsonPath = expDir.filePath("audit.json");
+        if (testAudit) {
+            const auto path = expDir.filePath("comparison.antyx");
+            QJsonObject states{{"iso.net", "pass"}, {"priv.gpc", "fail"}};
+            const QString secret = QStringLiteral("test-only-secret");
+            VERIFIER(AuditBaseline::transfer(true, path, secret, states), "Chiffrement impossible");
+            QJsonObject decoded;
+            VERIFIER(!AuditBaseline::transfer(false, path, "wrong-password", decoded), "Mauvais mot de passe accepté");
+            VERIFIER(AuditBaseline::transfer(false, path, secret, decoded) && decoded == states, "Relecture impossible");
+        }
+        const QString htmlPath = expDir.filePath("audit.html");
+        const QString pdfPath = expDir.filePath("audit.pdf");
+        VERIFIER(auditDlg->loadReport(rep1), "Rechargement rapport critique échoué");
+        VERIFIER(auditDlg->exportJsonFile(jsonPath), "Export JSON échoué");
+        VERIFIER(auditDlg->exportHtmlFile(htmlPath), "Export HTML échoué");
+        VERIFIER(auditDlg->exportPdfFile(pdfPath), "Export PDF échoué");
+
+        QFile fj(jsonPath);
+        VERIFIER(fj.open(QIODevice::ReadOnly), "Lecture export JSON échouée");
+        const QJsonDocument jdoc = QJsonDocument::fromJson(fj.readAll());
+        VERIFIER(jdoc.isObject() && jdoc.object().value("score").isNull(),
+                 "Export JSON doit conserver score:null sur contrôle critique");
+
+        QFile fh(htmlPath);
+        VERIFIER(fh.open(QIODevice::ReadOnly), "Lecture export HTML échouée");
+        const QString htxt = QString::fromUtf8(fh.readAll());
+        VERIFIER(!htxt.contains("<script>") && htxt.contains("&lt;script&gt;"),
+                 "Échappement HTML défaillant");
+
+        QFile fp(pdfPath);
+        VERIFIER(fp.open(QIODevice::ReadOnly) && fp.read(5) == "%PDF-",
+                 "Export PDF invalide (en-tête %PDF- manquant)");
+
+        VERIFIER(auditDlg->close(), "Fermeture Centre d'audit échouée");
+        QApplication::processEvents();
+    }
 
     // Vérification pure du parseur JSON et des verdicts BrowserLeaks (sans lancer de processus).
     {
@@ -233,6 +344,7 @@ int main(int argc, char **argv)
              "Lancer en boîte indisponible sous Windows");
     VERIFIER(!controle->isEnabled(), "Diagnostic Linux activé sous Windows");
     VERIFIER(!confidentialite->isEnabled(), "Contrôle confidentialité activé sous Windows");
+    VERIFIER(!centreAudit->isEnabled(), "Centre d'audit activé sous Windows");
     VERIFIER(!diagnostic, "Diagnostic Linux demandé sous Windows");
     VERIFIER(sandboxie->isEnabled(), "Diagnostic Sandboxie indisponible sous Windows");
 
@@ -329,6 +441,44 @@ int main(int argc, char **argv)
                      "Impossible d'enregistrer la capture du dialogue confidentialité");
         }
         VERIFIER(privDlg->close(), "Fermeture du dialogue confidentialité échouée");
+        QApplication::processEvents();
+    }
+    if (testAudit) {
+        centreAudit->trigger();
+        QApplication::processEvents();
+        auto *auditDlg = dynamic_cast<AuditCenterDialog *>(fenetre.findChild<QDialog *>("auditDialog"));
+        VERIFIER(auditDlg && auditDlg->isVisible(), "Centre d'audit non ouvert");
+        auto *auditStatus = auditDlg->findChild<QLabel *>("auditStatus");
+        auto *auditTree = auditDlg->findChild<QTreeWidget *>("auditTree");
+        VERIFIER(auditStatus && auditTree, "Composants Centre d'audit absents");
+        auditDlg->startAudit(qEnvironmentVariable("ANTYX_TEST_AUDIT_MODE", "quick"));
+
+        QEventLoop boucleAudit;
+        QTimer limAudit;
+        limAudit.setSingleShot(true);
+        QTimer pollAudit;
+        QObject::connect(&limAudit, &QTimer::timeout, &boucleAudit, &QEventLoop::quit);
+        QObject::connect(&pollAudit, &QTimer::timeout, &boucleAudit, [&] {
+            const QString st = auditStatus->property("state").toString();
+            if (st == "done" || st == "error" || st == "stopped")
+                boucleAudit.quit();
+        });
+        limAudit.start(65000);
+        pollAudit.start(100);
+        boucleAudit.exec();
+        pollAudit.stop();
+
+        VERIFIER(limAudit.isActive(), "Audit réel expiré");
+        VERIFIER(auditStatus->property("state").toString() == "done",
+                 "Audit réel non concluant :" << auditStatus->text());
+        VERIFIER(auditTree->topLevelItemCount() >= 1, "Arbre d'audit vide");
+
+        const QString capAudit = qEnvironmentVariable("ANTYX_AUDIT_SCREENSHOT");
+        if (!capAudit.isEmpty()) {
+            VERIFIER(auditDlg->grab().save(capAudit, "PNG"),
+                     "Impossible d'enregistrer la capture du Centre d'audit");
+        }
+        VERIFIER(auditDlg->close(), "Fermeture Centre d'audit échouée");
         QApplication::processEvents();
     }
 #endif

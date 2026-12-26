@@ -116,7 +116,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-qpa-plugins bubblewrap xserver-xephyr x11-apps x11-utils xauth xvfb x11-xkb-utils
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-qpa-plugins bubblewrap xserver-xephyr x11-apps x11-utils xauth xvfb x11-xkb-utils python3-cryptography
           sudo apt-get install -y --no-install-recommends apparmor-profiles
           profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
           if test -f /etc/apparmor.d/bwrap-userns-restrict; then
@@ -155,4 +155,7 @@ jobs:
           timeout 60s /usr/bin/python3 -I -B -W error tests/test_socks.py -v
           timeout 50s xvfb-run -a /usr/bin/python3 -I -B -W error tests/test_privacy.py -v
           timeout 55s xvfb-run -a /usr/bin/python3 -I -B tests/test_privacy_check.py -v
+          timeout 100s xvfb-run -a /usr/bin/python3 -I -B tests/test_audit.py -v
+          /usr/bin/python3 -I -B tests/test_baseline.py -v
+          ANTYX_TEST_AUDIT=1 xvfb-run -a ctest --test-dir build -R "^window$" --output-on-failure --timeout 100
           /usr/bin/python3 -I -B tests/test_online_check.py -v

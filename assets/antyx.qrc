@@ -5,6 +5,8 @@
     <file alias="gateway.py">../tools/gateway.py</file>
     <file alias="bridge.py">../tools/bridge.py</file>
     <file alias="privacy_check.py">../tools/privacy_check.py</file>
+    <file alias="audit.py">../tools/audit.py</file>
+    <file alias="baseline.py">../tools/baseline.py</file>
     <file alias="online_check.py">../tools/online_check.py</file>
     <file alias="tests/test_isolation.py">../tests/test_isolation.py</file>
     <file alias="tools/probe_linux.py">../tools/probe_linux.py</file>

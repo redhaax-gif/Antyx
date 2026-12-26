@@ -252,6 +252,21 @@ int main(int argc, char **argv)
             EXIGER(etat() == "error" && !arreter->isEnabled());
             proxy->setText("127.0.0.1:1080");
 
+            modeReseau->setCurrentIndex(modeReseau->findData("strict"));
+            EXIGER(modeReseau->currentIndex() >= 0 && !route->isEnabled());
+            EXIGER(route->currentData().toString() == "socks5" && proxy->isVisible());
+            EXIGER(allowList->count() == 0 && proxy->text().isEmpty());
+            EXIGER(appDlg->addAllowedDomain("example.org"));
+            demarrer->click();
+            EXIGER(etat() == "error" && !arreter->isEnabled());
+            proxy->setText("127.0.0.1:1080");
+            modeReseau->setCurrentIndex(modeReseau->findData("allowlist"));
+            EXIGER(route->isEnabled() && route->currentData().toString() == "host");
+            EXIGER(allowList->count() == 0 && proxy->text().isEmpty());
+            route->setCurrentIndex(route->findData("socks5"));
+            proxy->setText("127.0.0.1:1080");
+            EXIGER(appDlg->addAllowedDomain("example.org"));
+
             // Changer de binaire sur le MÊME emplacement personnalisé doit effacer les autorisations.
             const QString secondElf = QFileInfo("/usr/bin/false").canonicalFilePath();
             const QString nextBin = (!secondElf.isEmpty() && QFileInfo(secondElf).isExecutable())

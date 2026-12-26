@@ -39,9 +39,12 @@ public:
     };
 
     using SessionActiveFn = std::function<bool()>;
+    using OpenAuditFn = std::function<void()>;
 
-    explicit PrivacyCheckDialog(QWidget* parent = nullptr, SessionActiveFn isSessionActive = {})
-        : QDialog(parent), isSessionActive_(std::move(isSessionActive)) {
+    explicit PrivacyCheckDialog(QWidget* parent = nullptr,
+                                SessionActiveFn isSessionActive = {},
+                                OpenAuditFn openAudit = {})
+        : QDialog(parent), isSessionActive_(std::move(isSessionActive)), openAudit_(std::move(openAudit)) {
         setObjectName(QStringLiteral("privacyDialog"));
         setWindowTitle(QStringLiteral("Confidentialité Firefox — Antyx"));
         setModal(false);
@@ -114,6 +117,9 @@ public:
         localBtn_->setObjectName(QStringLiteral("privacyLocalBtn"));
         onlineBtn_ = new QPushButton(QStringLiteral("Vérifier sur BrowserLeaks"), this);
         onlineBtn_->setObjectName(QStringLiteral("privacyOnlineBtn"));
+        auditBtn_ = new QPushButton(QStringLiteral("Centre d’audit"), this);
+        auditBtn_->setObjectName(QStringLiteral("privacyAuditBtn"));
+        auditBtn_->setVisible(static_cast<bool>(openAudit_));
         stopBtn_ = new QPushButton(QStringLiteral("Arrêter"), this);
         stopBtn_->setObjectName(QStringLiteral("privacyStopBtn"));
         stopBtn_->setEnabled(false);
@@ -121,6 +127,7 @@ public:
         closeBtn_->setObjectName(QStringLiteral("privacyCloseBtn"));
         btnRow->addWidget(localBtn_);
         btnRow->addWidget(onlineBtn_);
+        btnRow->addWidget(auditBtn_);
         btnRow->addWidget(stopBtn_);
         btnRow->addStretch();
         btnRow->addWidget(closeBtn_);
@@ -138,6 +145,9 @@ public:
 
         connect(localBtn_, &QPushButton::clicked, this, [this] { startLocalScan(); });
         connect(onlineBtn_, &QPushButton::clicked, this, [this] { requestBrowserLeaksScan(); });
+        connect(auditBtn_, &QPushButton::clicked, this, [this] {
+            if (openAudit_) openAudit_();
+        });
         connect(stopBtn_, &QPushButton::clicked, this, [this] { requestStop(); });
         connect(closeBtn_, &QPushButton::clicked, this, &QDialog::close);
     }
@@ -285,11 +295,13 @@ private:
     static constexpr int kMaxStdoutBuf = 65536;
 
     SessionActiveFn isSessionActive_;
+    OpenAuditFn openAudit_;
     QLabel* scoreLabel_ = nullptr;
     QProgressBar* progressBar_ = nullptr;
     QTreeWidget* resultsTree_ = nullptr;
     QPushButton* localBtn_ = nullptr;
     QPushButton* onlineBtn_ = nullptr;
+    QPushButton* auditBtn_ = nullptr;
     QPushButton* stopBtn_ = nullptr;
     QPushButton* closeBtn_ = nullptr;
     QLabel* statusLabel_ = nullptr;
@@ -333,10 +345,12 @@ private:
 #if defined(Q_OS_LINUX)
         localBtn_->setEnabled(!running_);
         onlineBtn_->setEnabled(!running_);
+        if (auditBtn_) auditBtn_->setEnabled(!running_);
         stopBtn_->setEnabled(running_ && !stopping_);
 #else
         localBtn_->setEnabled(false);
         onlineBtn_->setEnabled(false);
+        if (auditBtn_) auditBtn_->setEnabled(false);
         stopBtn_->setEnabled(false);
 #endif
     }

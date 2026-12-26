@@ -4,6 +4,7 @@
 #include <QtWidgets>
 
 #include "app_launcher.hpp"
+#include "audit_dialog.hpp"
 #include "diagnostic.hpp"
 #include "privacy_dialog.hpp"
 #include "sandboxie_diag.hpp"
@@ -46,6 +47,10 @@ protected:
             privacyDialog_->stopSync();
             privacyDialog_->close();
         }
+        if (auditDialog_) {
+            auditDialog_->stopSync();
+            auditDialog_->close();
+        }
 #if defined(Q_OS_WIN)
         if (auto* sbieDlg = findChild<QDialog*>(QStringLiteral("sandboxieLauncher"))) {
             sbieDlg->close();
@@ -65,9 +70,10 @@ private:
     QLabel *detailTitle_ = nullptr, *detailType_ = nullptr, *detailState_ = nullptr;
     QLabel *detailNet_ = nullptr, *detailInfo_ = nullptr, *statusSummary_ = nullptr;
     QAction *launchBoxAct_ = nullptr, *refreshAct_ = nullptr;
-    QAction *isolationCheckAct_ = nullptr, *privacyCheckAct_ = nullptr, *sandboxieStatusAct_ = nullptr;
+    QAction *isolationCheckAct_ = nullptr, *privacyCheckAct_ = nullptr, *auditCenterAct_ = nullptr, *sandboxieStatusAct_ = nullptr;
     AppLauncherDialog* appDialog_ = nullptr;
     PrivacyCheckDialog* privacyDialog_ = nullptr;
+    AuditCenterDialog* auditDialog_ = nullptr;
     QIcon cubeIcon_, winIcon_, greenDot_, grayDot_;
     LinuxIsolationDiagnostic diag_{this};
     QString liveAppId_;
@@ -183,6 +189,11 @@ private:
                 ? QStringLiteral("Exécuter le contrôle local hors ligne de confidentialité Firefox (et option BrowserLeaks).")
                 : QStringLiteral("Disponible uniquement sous Linux."),
             linuxDiagAvail);
+        auditCenterAct_ = mkAct("auditCenter", QStringLiteral("Centre d’audit"),
+            linuxDiagAvail
+                ? QStringLiteral("Ouvrir le centre d’audit Linux (rapide, complet, approfondi, comparaison et export).")
+                : QStringLiteral("Disponible uniquement sous Linux."),
+            linuxDiagAvail);
         sandboxieStatusAct_ = mkAct("sandboxieStatus", QStringLiteral("Diagnostic Sandboxie"), sbieTip, winDiagAvail);
 
         menuBar()->addMenu(QStringLiteral("Fichier"))->addAction(QStringLiteral("Quitter"), this, &QWidget::close);
@@ -191,6 +202,7 @@ private:
         auto* toolsMenu = menuBar()->addMenu(QStringLiteral("Outils"));
         toolsMenu->addAction(launchBoxAct_);
         toolsMenu->addSeparator();
+        toolsMenu->addAction(auditCenterAct_);
         toolsMenu->addAction(isolationCheckAct_);
         toolsMenu->addAction(privacyCheckAct_);
         toolsMenu->addAction(sandboxieStatusAct_);
@@ -325,6 +337,9 @@ private:
         search_->setObjectName(QStringLiteral("search"));
         search_->setPlaceholderText(QStringLiteral("Filtrer l'état…"));
         search_->setClearButtonEnabled(true);
+        auto* auditBtn = new QPushButton(QStringLiteral("Centre d’audit"), activityPage);
+        auditBtn->setObjectName(QStringLiteral("runAuditBtn"));
+        connect(auditBtn, &QPushButton::clicked, this, [this] { auditCenterAct_->trigger(); });
         auto* diagBtn = new QPushButton(QStringLiteral("Tester l’isolation"), activityPage);
         diagBtn->setObjectName(QStringLiteral("runDiagBtn"));
         connect(diagBtn, &QPushButton::clicked, this, [this] { isolationCheckAct_->trigger(); });
@@ -334,6 +349,7 @@ private:
         auto* refBtn = new QPushButton(QStringLiteral("Actualiser"), activityPage);
         connect(refBtn, &QPushButton::clicked, this, [this] { refreshRealState(); });
         actTop->addWidget(search_, 1);
+        actTop->addWidget(auditBtn);
         actTop->addWidget(diagBtn);
         actTop->addWidget(privBtn);
         actTop->addWidget(refBtn);
@@ -575,13 +591,26 @@ private:
             refreshRealState();
         });
 
+        connect(auditCenterAct_, &QAction::triggered, this, [this] {
+#if defined(Q_OS_LINUX)
+            if (!auditDialog_) {
+                auditDialog_ = new AuditCenterDialog(this);
+            }
+            auditDialog_->show();
+            auditDialog_->raise();
+            auditDialog_->activateWindow();
+#endif
+        });
+
         connect(privacyCheckAct_, &QAction::triggered, this, [this] {
 #if defined(Q_OS_LINUX)
             if (!privacyDialog_) {
-                privacyDialog_ = new PrivacyCheckDialog(this, [this] {
-                    return liveSessionState_ == QStringLiteral("running")
-                        || liveSessionState_ == QStringLiteral("starting");
-                });
+                privacyDialog_ = new PrivacyCheckDialog(this,
+                    [this] {
+                        return liveSessionState_ == QStringLiteral("running")
+                            || liveSessionState_ == QStringLiteral("starting");
+                    },
+                    [this] { auditCenterAct_->trigger(); });
             }
             privacyDialog_->show();
             privacyDialog_->raise();

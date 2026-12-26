@@ -197,12 +197,13 @@ public:
 
         auto* optRow = new QHBoxLayout();
         optRow->setSpacing(8);
-        auto* netLbl = new QLabel(QStringLiteral("Réseau :"), configCard);
+        auto* netLbl = new QLabel(QStringLiteral("Profil"), configCard);
         netLbl->setStyleSheet(QStringLiteral("color: #c8c2b4;"));
         netModeCombo_ = new QComboBox(configCard);
         netModeCombo_->setObjectName(QStringLiteral("appNetworkMode"));
-        netModeCombo_->addItem(QStringLiteral("Réseau coupé"), QStringLiteral("offline"));
-        netModeCombo_->addItem(QStringLiteral("Domaines HTTPS autorisés (443)"), QStringLiteral("allowlist"));
+        netModeCombo_->addItem(QStringLiteral("Hors ligne · réseau coupé"), QStringLiteral("offline"));
+        netModeCombo_->addItem(QStringLiteral("Personnalisé · domaines autorisés sur 443"), QStringLiteral("allowlist"));
+        netModeCombo_->addItem(QStringLiteral("Strict · domaines sur 443 et SOCKS5 obligatoire"), QStringLiteral("strict"));
         optRow->addWidget(netLbl);
         optRow->addWidget(netModeCombo_, 1);
         configCol->addLayout(optRow);
@@ -380,12 +381,10 @@ public:
         });
         connect(netModeCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
             if (!active_) {
-                if (netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
-                    proxy_->clear();
-                    route_->setCurrentIndex(0);
-                    allowList_->clear();
-                    domainInput_->clear();
-                }
+                proxy_->clear();
+                allowList_->clear();
+                domainInput_->clear();
+                route_->setCurrentIndex(route_->findData(strictProfile() ? "socks5" : "host"));
                 updateControls();
             }
         });
@@ -534,7 +533,7 @@ public:
     }
 
     bool addAllowedDomain(const QString& rawDomain) {
-        if (active_ || !isNetworkCapableSelected() || netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
+        if (active_ || !isNetworkCapableSelected() || !filteredProfile()) {
             return false;
         }
         QString norm;
@@ -560,7 +559,7 @@ public:
     }
 
     bool editSelectedDomain(const QString& rawDomain) {
-        if (active_ || !isNetworkCapableSelected() || netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
+        if (active_ || !isNetworkCapableSelected() || !filteredProfile()) {
             return false;
         }
         const int row = allowList_->currentRow();
@@ -704,6 +703,14 @@ private:
         return data.startsWith(QLatin1Char('/')) && !isFirefoxCanonical(data);
     }
 
+    bool strictProfile() const {
+        return netModeCombo_->currentData().toString() == QStringLiteral("strict");
+    }
+
+    bool filteredProfile() const {
+        return strictProfile() || netModeCombo_->currentData().toString() == QStringLiteral("allowlist");
+    }
+
     bool isNetworkCapableSelected() const {
         return isFirefoxSelected() || isCustomElfSelected();
     }
@@ -774,13 +781,13 @@ private:
         if (!netCapable && !active_ && netModeCombo_->currentIndex() != 0) {
             netModeCombo_->setCurrentIndex(0);
         }
-        const bool allowMode = netCapable && (netModeCombo_->currentData().toString() == QStringLiteral("allowlist"));
+        const bool allowMode = netCapable && filteredProfile();
 
         appChoice_->setEnabled(hasChoice && !active_);
         browseBtn_->setEnabled(!active_);
         netModeCombo_->setEnabled(netCapable && !active_);
         const bool socks = allowMode && route_->currentData() == QStringLiteral("socks5");
-        route_->setEnabled(!active_);
+        route_->setEnabled(!active_ && !strictProfile());
         proxy_->setVisible(socks);
         proxy_->setEnabled(!active_);
         allowBox_->setVisible(allowMode && !active_);
@@ -1051,14 +1058,18 @@ private:
             : QString::fromLatin1(kCustomAppKey);
 
         const bool useProxy = route_->currentData().toString() == QStringLiteral("socks5");
+        if (strictProfile() && !useProxy) {
+            setStatus("error", QStringLiteral("Le profil strict exige une sortie SOCKS5."));
+            return;
+        }
         if (useProxy && (proxy_->text().trimmed().isEmpty() ||
-                         netModeCombo_->currentData().toString() != QStringLiteral("allowlist"))) {
+                         !filteredProfile())) {
             setStatus("error", QStringLiteral("Indiquez le proxy au format IPv4:port. Aucun lancement direct."));
             return;
         }
         QStringList allowDomains;
         const bool isCustomProxyTarget = !isFirefoxCanonical(launchArg);
-        const bool allowMode = (netModeCombo_->currentData().toString() == QStringLiteral("allowlist"));
+        const bool allowMode = filteredProfile();
         if (allowMode) {
             if (allowList_->count() < 1 || allowList_->count() > kMaxAllowedDomains) {
                 setStatus("error", QStringLiteral("Ajoutez entre 1 et 16 domaines publics ou utilisez le mode réseau coupé."));
