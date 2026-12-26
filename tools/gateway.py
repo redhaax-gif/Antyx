@@ -12,6 +12,7 @@ from pathlib import Path
 import signal
 import socket
 import stat
+import struct
 import sys
 import threading
 import time
@@ -24,6 +25,8 @@ MAX_HEADER_BYTES = 16384
 HEADER_TIMEOUT = 5.0
 DNS_TIMEOUT = 5.0
 CONNECT_TIMEOUT = 8.0
+SOCKS5_PROBE_TIMEOUT = 3.0
+SOCKS5_PROBE_INTERVAL = 2.0
 IDLE_TIMEOUT = 120.0
 FLOW_INTERVAL = 0.5
 FLOW_BYTE_STEP = 16384
@@ -108,6 +111,123 @@ def is_public_ipv4(addr: str) -> bool:
     return not any(ip in net for net in NON_PUBLIC_IPV4_NETS)
 
 
+def parse_socks5(raw: str):
+    """Parse optional ANTYX_SOCKS5='IPv4:port' (numeric loopback or public IPv4, no auth).
+    Returns None when empty, or (ipv4_str, port_int). Raises ValueError on invalid input.
+    """
+    if not isinstance(raw, str):
+        raise ValueError('ANTYX_SOCKS5 must be a string')
+    if raw == '':
+        return None
+    if any(c in raw for c in ' \t\r\n@/?#[]') or raw.count(':') != 1:
+        raise ValueError('ANTYX_SOCKS5 must be strictly IPv4:port')
+    host_raw, port_raw = raw.split(':', 1)
+    if not host_raw.isascii() or not port_raw.isascii() or not port_raw.isdigit() or port_raw.startswith('0'):
+        raise ValueError('invalid SOCKS5 host or port')
+    port = int(port_raw)
+    if port < 1 or port > 65535:
+        raise ValueError('SOCKS5 port out of range')
+    try:
+        ip = ipaddress.IPv4Address(host_raw)
+    except ValueError as exc:
+        raise ValueError('SOCKS5 host must be a numeric IPv4 address') from exc
+    if str(ip) != host_raw:
+        raise ValueError('non-canonical IPv4 address')
+    if not (ip.is_loopback or is_public_ipv4(host_raw)):
+        raise ValueError('SOCKS5 IPv4 must be loopback or public')
+    return host_raw, port
+
+
+class Socks5FatalError(OSError):
+    """Transport, handshake, or protocol failure on the configured SOCKS5 proxy."""
+
+
+class Socks5ReplyError(Exception):
+    """Valid RFC 1928 non-zero reply code from the SOCKS5 proxy (target refused/unreachable)."""
+    def __init__(self, code: int):
+        super().__init__(f'SOCKS5 reply error 0x{code:02x}')
+        self.code = code
+
+
+async def _socks5_handshake_noauth(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, timeout: float):
+    writer.write(b'\x05\x01\x00')
+    await asyncio.wait_for(writer.drain(), timeout=timeout)
+    resp = await asyncio.wait_for(reader.readexactly(2), timeout=timeout)
+    if resp != b'\x05\x00':
+        raise Socks5FatalError('SOCKS5 no-auth handshake rejected')
+
+
+async def socks5_probe(proxy_host: str, proxy_port: int, timeout: float = SOCKS5_PROBE_TIMEOUT) -> None:
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host=proxy_host, port=proxy_port, family=socket.AF_INET),
+            timeout=timeout,
+        )
+        await _socks5_handshake_noauth(reader, writer, timeout)
+    except Socks5FatalError:
+        raise
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
+        raise Socks5FatalError('SOCKS5 probe failed') from exc
+    finally:
+        if writer is not None:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+            except (OSError, asyncio.TimeoutError):
+                pass
+
+
+async def socks5_connect_domain(proxy_host: str, proxy_port: int, domain: str, port: int,
+                                timeout: float = CONNECT_TIMEOUT):
+    """Connect through SOCKS5 (no-auth) using ATYP=DOMAINNAME (0x03) — zero local DNS."""
+    dom_bytes = domain.encode('ascii')
+    if not dom_bytes or len(dom_bytes) > 253:
+        raise ValueError('invalid domain for SOCKS5')
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host=proxy_host, port=proxy_port, family=socket.AF_INET),
+            timeout=timeout,
+        )
+        await _socks5_handshake_noauth(reader, writer, timeout)
+        req = b'\x05\x01\x00\x03' + bytes([len(dom_bytes)]) + dom_bytes + struct.pack('!H', port)
+        writer.write(req)
+        await asyncio.wait_for(writer.drain(), timeout=timeout)
+
+        hdr = await asyncio.wait_for(reader.readexactly(4), timeout=timeout)
+        ver, rep, rsv, atyp = hdr[0], hdr[1], hdr[2], hdr[3]
+        if ver != 5 or rsv != 0:
+            raise Socks5FatalError('invalid SOCKS5 reply header')
+        if atyp == 1:
+            await asyncio.wait_for(reader.readexactly(6), timeout=timeout)
+        elif atyp == 3:
+            alen = (await asyncio.wait_for(reader.readexactly(1), timeout=timeout))[0]
+            await asyncio.wait_for(reader.readexactly(alen + 2), timeout=timeout)
+        elif atyp == 4:
+            await asyncio.wait_for(reader.readexactly(18), timeout=timeout)
+        else:
+            raise Socks5FatalError('invalid SOCKS5 reply ATYP')
+
+        if rep != 0:
+            raise Socks5ReplyError(rep)
+        return reader, writer
+    except (Socks5FatalError, Socks5ReplyError):
+        if writer is not None:
+            try:
+                writer.close()
+            except OSError:
+                pass
+        raise
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
+        if writer is not None:
+            try:
+                writer.close()
+            except OSError:
+                pass
+        raise Socks5FatalError('SOCKS5 transport error') from exc
+
+
 def sanitize_event_domain(raw: str) -> str:
     if not isinstance(raw, str):
         return 'invalid'
@@ -174,7 +294,10 @@ class ConnectGateway:
     def __init__(self, allowlist: frozenset, emit=None, resolver=None, connector=None,
                  max_conns: int = MAX_CONCURRENT_CONNS,
                  header_timeout: float = HEADER_TIMEOUT,
-                 idle_timeout: float = IDLE_TIMEOUT):
+                 idle_timeout: float = IDLE_TIMEOUT,
+                 socks5=None,
+                 socks5_probe_interval: float = SOCKS5_PROBE_INTERVAL,
+                 on_fatal=None):
         self.allowlist = frozenset(allowlist)
         self._emit = emit or self._stdout_emit
         self._resolver = resolver or default_resolver
@@ -182,6 +305,9 @@ class ConnectGateway:
         self._max_conns = max_conns
         self._header_timeout = header_timeout
         self._idle_timeout = idle_timeout
+        self._socks5 = socks5
+        self._socks5_probe_interval = socks5_probe_interval
+        self._on_fatal = on_fatal
         self._active_conns = 0
         self._totals = {}  # domain -> [tx_bytes, rx_bytes]
         self._last_reported = {}  # domain -> (tx_bytes, rx_bytes)
@@ -189,7 +315,9 @@ class ConnectGateway:
         self._tasks = set()
         self._writers = set()
         self._flow_task = None
+        self._socks5_task = None
         self._closing = False
+        self._fatal_triggered = False
 
     @staticmethod
     def _stdout_emit(line: str) -> None:
@@ -229,7 +357,32 @@ class ConnectGateway:
         except asyncio.CancelledError:
             pass
 
+    def _trigger_fatal(self) -> None:
+        if self._fatal_triggered:
+            return
+        self._fatal_triggered = True
+        self._closing = True
+        if self._on_fatal is not None:
+            self._on_fatal()
+
+    async def _socks5_watchdog(self) -> None:
+        try:
+            while not self._closing and self._socks5 is not None:
+                await asyncio.sleep(self._socks5_probe_interval)
+                if self._closing:
+                    break
+                try:
+                    await socks5_probe(self._socks5[0], self._socks5[1])
+                except Socks5FatalError:
+                    self._trigger_fatal()
+                    break
+        except asyncio.CancelledError:
+            pass
+
     async def start(self, socket_path: str):
+        # Mandatory SOCKS5 pre-check BEFORE binding/listening or emitting LISTENING.
+        if self._socks5 is not None:
+            await socks5_probe(self._socks5[0], self._socks5[1])
         path = Path(socket_path)
         if os.path.lexists(path):
             raise ValueError('socket path already exists')
@@ -243,6 +396,8 @@ class ConnectGateway:
         os.chmod(path, 0o600)
         self._closing = False
         self._flow_task = asyncio.create_task(self._flow_reporter())
+        if self._socks5 is not None:
+            self._socks5_task = asyncio.create_task(self._socks5_watchdog())
         self._emit('LISTENING')
         return self._server
 
@@ -252,6 +407,8 @@ class ConnectGateway:
             self._server.close()
         if self._flow_task is not None:
             self._flow_task.cancel()
+        if self._socks5_task is not None:
+            self._socks5_task.cancel()
         # Abort all active client/upstream transports BEFORE wait_closed() so Python 3.12+
         # Server.wait_closed() never blocks on open tunnels.
         for w in list(self._writers):
@@ -267,6 +424,8 @@ class ConnectGateway:
         pending = list(self._tasks)
         if self._flow_task is not None:
             pending.append(self._flow_task)
+        if self._socks5_task is not None:
+            pending.append(self._socks5_task)
         if pending:
             try:
                 await asyncio.wait_for(
@@ -276,6 +435,7 @@ class ConnectGateway:
             except asyncio.TimeoutError:
                 pass
         self._flow_task = None
+        self._socks5_task = None
         if self._server is not None:
             try:
                 await asyncio.wait_for(self._server.wait_closed(), timeout=0.5)
@@ -370,30 +530,48 @@ class ConnectGateway:
                 await self._send_http_error(writer, '403 Forbidden')
                 return
 
-            try:
-                resolved_ips = await self._resolver(domain, port)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                self.emit_event('DENY', domain, 0, 0)
-                await self._send_http_error(writer, '502 Bad Gateway')
-                return
+            if self._socks5 is not None:
+                # Mandatory SOCKS5 remote resolution via ATYP=DOMAINNAME: zero local DNS, zero fallback.
+                try:
+                    up_reader, up_writer = await socks5_connect_domain(
+                        self._socks5[0], self._socks5[1], domain, port
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Socks5ReplyError:
+                    self.emit_event('DENY', domain, 0, 0)
+                    await self._send_http_error(writer, '502 Bad Gateway')
+                    return
+                except Socks5FatalError:
+                    self.emit_event('DENY', domain, 0, 0)
+                    await self._send_http_error(writer, '502 Bad Gateway')
+                    self._trigger_fatal()
+                    return
+            else:
+                try:
+                    resolved_ips = await self._resolver(domain, port)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    self.emit_event('DENY', domain, 0, 0)
+                    await self._send_http_error(writer, '502 Bad Gateway')
+                    return
 
-            if not resolved_ips or not all(is_public_ipv4(ip) for ip in resolved_ips):
-                self.emit_event('DENY', domain, 0, 0)
-                await self._send_http_error(writer, '403 Forbidden')
-                return
+                if not resolved_ips or not all(is_public_ipv4(ip) for ip in resolved_ips):
+                    self.emit_event('DENY', domain, 0, 0)
+                    await self._send_http_error(writer, '403 Forbidden')
+                    return
 
-            # Connect strictly to the validated public IPv4 literal (no 2nd DNS resolution).
-            target_ip = resolved_ips[0]
-            try:
-                up_reader, up_writer = await self._connector(target_ip, port)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                self.emit_event('DENY', domain, 0, 0)
-                await self._send_http_error(writer, '502 Bad Gateway')
-                return
+                # Connect strictly to the validated public IPv4 literal (no 2nd DNS resolution).
+                target_ip = resolved_ips[0]
+                try:
+                    up_reader, up_writer = await self._connector(target_ip, port)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    self.emit_event('DENY', domain, 0, 0)
+                    await self._send_http_error(writer, '502 Bad Gateway')
+                    return
 
             self._writers.add(up_writer)
             totals = self._get_totals(domain)
@@ -461,40 +639,47 @@ def _unlink_socket_safe(socket_path: str) -> None:
         pass
 
 
-def _arm_hard_exit(socket_path: str, delay: float = 1.5) -> None:
+def _arm_hard_exit(socket_path: str, exit_code: int = 0, delay: float = 1.5) -> None:
     def _force():
         _unlink_socket_safe(socket_path)
-        os._exit(0)
+        os._exit(exit_code)
     timer = threading.Timer(delay, _force)
     timer.daemon = True
     timer.start()
 
 
-async def _serve_forever(socket_path: str, allowlist: frozenset, initial_ppid: int) -> int:
+async def _serve_forever(socket_path: str, allowlist: frozenset, initial_ppid: int, socks5=None) -> int:
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     hard_exit_armed = False
+    exit_code = 0
 
-    def request_shutdown():
-        nonlocal hard_exit_armed
+    def request_shutdown(code: int = 0):
+        nonlocal hard_exit_armed, exit_code
+        if code != 0:
+            exit_code = code
         if not hard_exit_armed:
             hard_exit_armed = True
-            _arm_hard_exit(socket_path, delay=1.5)
+            _arm_hard_exit(socket_path, exit_code=exit_code, delay=1.5)
         stop_event.set()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
-            loop.add_signal_handler(sig, request_shutdown)
+            loop.add_signal_handler(sig, lambda: request_shutdown(0))
         except NotImplementedError:
             pass
 
-    gw = ConnectGateway(allowlist)
+    gw = ConnectGateway(
+        allowlist,
+        socks5=socks5,
+        on_fatal=lambda: request_shutdown(69),
+    )
     await gw.start(socket_path)
 
     async def parent_watchdog():
         while not stop_event.is_set():
             if os.getppid() != initial_ppid:
-                request_shutdown()
+                request_shutdown(0)
                 break
             await asyncio.sleep(0.5)
 
@@ -505,7 +690,7 @@ async def _serve_forever(socket_path: str, allowlist: frozenset, initial_ppid: i
         wd_task.cancel()
         await asyncio.gather(wd_task, return_exceptions=True)
         await gw.close(socket_path)
-    return 0
+    return exit_code
 
 
 def main(argv=None) -> int:
@@ -521,12 +706,13 @@ def main(argv=None) -> int:
     _install_parent_death_signal(initial_ppid)
     try:
         allowlist = parse_allow(os.environ.get('ANTYX_ALLOW', ''))
+        socks5 = parse_socks5(os.environ.get('ANTYX_SOCKS5', ''))
     except ValueError:
         return 64
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        rc = loop.run_until_complete(_serve_forever(socket_path, allowlist, initial_ppid))
+        rc = loop.run_until_complete(_serve_forever(socket_path, allowlist, initial_ppid, socks5=socks5))
     except (OSError, ValueError):
         _unlink_socket_safe(socket_path)
         rc = 69
@@ -534,7 +720,7 @@ def main(argv=None) -> int:
         _unlink_socket_safe(socket_path)
         # Do NOT call shutdown_default_executor() which blocks on stuck getaddrinfo() threads.
         loop.close()
-    # If daemon executor threads (e.g. blocked DNS) are still running, exit 0 cleanly right now.
+    # If daemon executor threads (e.g. blocked DNS) are still running, exit cleanly right now.
     if threading.active_count() > 1:
         os._exit(rc)
     return rc

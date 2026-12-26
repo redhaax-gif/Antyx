@@ -152,3 +152,5 @@ jobs:
           timeout 90s /usr/bin/python3 -I -B tests/test_linux_launcher.py -v
           timeout 45s /usr/bin/python3 -I -B -W error tests/test_gateway.py -v
           timeout 45s xvfb-run -a /usr/bin/python3 -I -B -W error tests/test_filtered.py -v
+          timeout 60s /usr/bin/python3 -I -B -W error tests/test_socks.py -v
+          timeout 50s xvfb-run -a /usr/bin/python3 -I -B -W error tests/test_privacy.py -v

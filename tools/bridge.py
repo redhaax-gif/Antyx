@@ -38,6 +38,8 @@ async def relay(reader, writer):
 
 
 async def main():
+    if sys.argv[1:] == ['--offline']:
+        return await firefox()
     server = await asyncio.start_server(relay, '127.0.0.1', 0)
     async with server:
         port = server.sockets[0].getsockname()[1]
@@ -53,29 +55,58 @@ async def main():
             return await app.wait()
         if len(sys.argv) != 1:
             return 69
-        profile = Path.home() / 'profile'
-        profile.mkdir(mode=0o700)
-        settings = {
+        return await firefox(port)
+
+
+def preferences(port=None):
+    settings = {
+        'privacy.resistFingerprinting': True,
+        'privacy.globalprivacycontrol.enabled': True,
+        'privacy.trackingprotection.enabled': True,
+        'privacy.trackingprotection.fingerprinting.enabled': True,
+        'network.cookie.cookieBehavior': 5,
+        'media.peerconnection.enabled': False,
+        'media.navigator.enabled': False,
+        'media.getusermedia.screensharing.enabled': False,
+        'geo.enabled': False,
+        'permissions.default.geo': 2,
+        'permissions.default.camera': 2,
+        'permissions.default.microphone': 2,
+        'permissions.default.desktop-notification': 2,
+        'webgl.disabled': True, 'dom.webgpu.enabled': False,
+        'dom.battery.enabled': False, 'device.sensors.enabled': False,
+        'beacon.enabled': False,
+        'browser.send_pings': False,
+        'network.proxy.failover_direct': False, 'network.trr.mode': 5,
+        # Avoid reusing a multiplexed connection across different origins.
+        'network.http.http2.enabled': False, 'network.http.altsvc.enabled': False,
+        'network.http.http3.enable': False, 'network.dns.disablePrefetch': True,
+        'network.prefetch-next': False, 'network.captive-portal-service.enabled': False,
+        'network.connectivity-service.enabled': False,
+        'browser.shell.checkDefaultBrowser': False,
+        'browser.startup.homepage': 'about:blank', 'browser.newtabpage.enabled': False,
+        'browser.aboutwelcome.enabled': False,
+        'datareporting.healthreport.uploadEnabled': False,
+    }
+    if port is not None:
+        settings.update({
             'network.proxy.type': 1, 'network.proxy.no_proxies_on': '',
             'network.proxy.http': '127.0.0.1', 'network.proxy.http_port': port,
             'network.proxy.ssl': '127.0.0.1', 'network.proxy.ssl_port': port,
-            'network.proxy.failover_direct': False, 'network.trr.mode': 5,
-            # Avoid reusing a multiplexed connection across different origins.
-            'network.http.http2.enabled': False, 'network.http.altsvc.enabled': False,
-            'network.http.http3.enable': False, 'network.dns.disablePrefetch': True,
-            'network.prefetch-next': False, 'network.captive-portal-service.enabled': False,
-            'network.connectivity-service.enabled': False,
-            'browser.shell.checkDefaultBrowser': False,
-            'browser.startup.homepage': 'about:blank', 'browser.newtabpage.enabled': False,
-            'browser.aboutwelcome.enabled': False,
-            'datareporting.healthreport.uploadEnabled': False,
-        }
-        (profile / 'user.js').write_text(''.join(
-            f'user_pref("{key}", {json.dumps(value)});\n' for key, value in settings.items()
-        ), encoding='ascii')
-        app = await asyncio.create_subprocess_exec(
-            FIREFOX, '-no-remote', '-profile', str(profile), 'about:blank')
-        return await app.wait()
+        })
+    return settings
+
+
+async def firefox(port=None):
+    profile = Path.home() / 'profile'
+    profile.mkdir(mode=0o700)
+    settings = preferences(port)
+    (profile / 'user.js').write_text(''.join(
+        f'user_pref("{key}", {json.dumps(value)});\n' for key, value in settings.items()
+    ), encoding='ascii')
+    app = await asyncio.create_subprocess_exec(
+        FIREFOX, '-no-remote', '-profile', str(profile), 'about:blank')
+    return await app.wait()
 
 
 if __name__ == '__main__':

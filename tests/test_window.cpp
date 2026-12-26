@@ -2,7 +2,9 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QDebug>
+#include <QDialog>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -13,7 +15,9 @@
 #include <QLineEdit>
 #include <QPixmap>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QStringList>
+#include <QTabWidget>
 #include <QTimer>
 #include <QTreeWidget>
 
@@ -57,7 +61,11 @@ int main(int argc, char **argv)
     });
 
     AntyxWindow fenetre;
+#if defined(Q_OS_LINUX)
+    const QSize taille(780, 570);
+#else
     const QSize taille(1100, 740);
+#endif
     fenetre.resize(taille);
     fenetre.show();
     QApplication::processEvents();
@@ -80,18 +88,18 @@ int main(int argc, char **argv)
     auto *titre = fenetre.findChild<QLabel *>("detailTitle");
     auto *journal = fenetre.findChild<QPlainTextEdit *>("journal");
     auto *lancerBoite = fenetre.findChild<QAction *>("launchBox");
+    auto *badgeSession = fenetre.findChild<QLabel *>("sessionBadge");
+    auto *resumePerms = fenetre.findChild<QLabel *>("permissionsSummary");
     auto *controle = fenetre.findChild<QAction *>("isolationCheck");
     auto *sandboxie = fenetre.findChild<QAction *>("sandboxieStatus");
 
-    VERIFIER(arbre && recherche && titre && journal && lancerBoite && controle && sandboxie,
+    VERIFIER(arbre && recherche && titre && journal && lancerBoite
+             && badgeSession && resumePerms && controle && sandboxie,
              "Composant principal absent");
 
     // Contrôles de mise en page compacte et de ressources.
     auto *details = fenetre.findChild<QWidget *>("detailsPage");
     VERIFIER(details && details->isAncestorOf(titre), "Titre absent de la page Détails");
-    const int gauche = titre->mapTo(details, QPoint(0, 0)).x();
-    VERIFIER(gauche >= 0 && gauche <= 32 && titre->alignment().testFlag(Qt::AlignLeft),
-             "Titre de Détails non aligné à gauche ou marge supérieure à 32 px");
     VERIFIER(!QFile::exists(":/bronze.png"), "Médaille encore présente dans les ressources");
     for (auto *label : details->findChildren<QLabel *>())
         VERIFIER(label->pixmap().isNull(), "Image résiduelle dans Détails");
@@ -117,6 +125,16 @@ int main(int argc, char **argv)
         VERIFIER(!chercher(arbre, faux), "Fausse boîte de démonstration présente");
     }
 
+    // Vérifier le retrait complet des 4 utilitaires X11 de l'arbre.
+    const QStringList anciensX11{"xclock", "xcalc", "xeyes", "xedit"};
+    for (int i = 0; i < arbre->topLevelItemCount(); ++i) {
+        auto *top = arbre->topLevelItem(i);
+        for (int c = 0; c < arbre->columnCount(); ++c) {
+            for (const auto &u : anciensX11)
+                VERIFIER(!top->text(c).contains(u, Qt::CaseInsensitive), "Utilitaire X11 résiduel");
+        }
+    }
+
     VERIFIER(arbre->columnCount() == 5 && arbre->topLevelItemCount() >= 1,
              "Arborescence réelle attendue sur 5 colonnes");
     VERIFIER(arbre->currentItem() && selection(arbre, titre, arbre->currentItem()),
@@ -136,38 +154,31 @@ int main(int argc, char **argv)
     VERIFIER(controle->isEnabled(), "Diagnostic Linux indisponible sous Linux");
     VERIFIER(!sandboxie->isEnabled(), "Diagnostic Sandboxie activé sous Linux");
 
-    auto *moteur = chercher(arbre, "Boîte graphique Linux");
-    auto *sonde = chercher(arbre, "Diagnostic Linux");
-    VERIFIER(moteur && sonde, "Entrées Linux réelles absentes");
-    VERIFIER(selection(arbre, titre, moteur), "Moteur Linux non sélectionné par défaut");
+    // Accueil V2 : deux onglets supérieurs, lanceur intégré directement dans l'onglet 1.
+    auto *onglets = fenetre.findChild<QTabWidget *>("mainTabs");
+    VERIFIER(onglets && onglets->count() == 2 && onglets->currentIndex() == 0,
+             "Onglets principaux Lancer / Journal et diagnostic attendus");
+    auto *dlg = fenetre.findChild<QDialog *>("appDialog");
+    VERIFIER(dlg && dlg->isVisible() && !dlg->isWindow(),
+             "AppLauncherDialog doit être intégré directement en QWidget visible");
+    auto *demarrer = dlg->findChild<QPushButton *>("appStart");
+    auto *statut = dlg->findChild<QLabel *>("appStatus");
+    VERIFIER(demarrer && statut, "Contrôles du lanceur intégré absents");
+    VERIFIER(statut->property("state").toString() != "running"
+             && statut->property("state").toString() != "starting",
+             "Aucun lancement automatique au démarrage");
 
-    int attendues = 0;
-    for (const QString &id : QStringList{"xclock", "xcalc", "xeyes", "xedit"}) {
-        const QFileInfo fi("/usr/bin/" + id);
-        if (fi.isFile() && fi.isExecutable())
-            ++attendues;
-    }
-    QString ffElf;
-    if (AppLauncherDialog::detectFirefoxElf(ffElf))
-        ++attendues;
-    VERIFIER(moteur->childCount() == attendues, "Nombre d'applications Linux installées incohérent");
+    // Fermer puis rouvrir via launchBox doit fonctionner proprement.
+    VERIFIER(dlg->close(), "Fermeture du lanceur intégré échouée");
+    QApplication::processEvents();
+    VERIFIER(!dlg->isVisible(), "Lanceur encore visible après fermeture");
+    onglets->setCurrentIndex(1);
+    QApplication::processEvents();
+    const int gauche = titre->mapTo(details, QPoint(0, 0)).x();
+    VERIFIER(gauche >= 0 && gauche <= 32 && titre->alignment().testFlag(Qt::AlignLeft),
+             "Titre de Détails non aligné à gauche ou marge supérieure à 32 px");
 
-    recherche->setText("Aucun résultat Antyx 42");
-    VERIFIER(compterVisibles() == 0 && !arbre->currentItem(), "Filtre vide incorrect");
-    recherche->setText("dIaGnOsTiC");
-    VERIFIER(compterVisibles() == 1 && !sonde->isHidden(), "Filtre sur Diagnostic Linux incorrect");
-    if (moteur->childCount() > 0) {
-        const QString premierEnfant = moteur->child(0)->text(0);
-        recherche->setText(premierEnfant.toUpper());
-        VERIFIER(!moteur->isHidden() && !moteur->child(0)->isHidden(),
-                 "Parent ou enfant masqué lors du filtrage");
-    }
-    recherche->clear();
-    VERIFIER(compterVisibles() == 2, "Restauration après recherche incomplète");
-
-    arbre->setCurrentItem(sonde);
-    VERIFIER(selection(arbre, titre, sonde), "Sélection de Diagnostic Linux incorrecte");
-    // Vérifier qu'aucun chemin système/utilisateur n'est divulgué dans l'arbre ni dans Détails.
+    // Aucun chemin système/utilisateur divulgué dans l'arbre.
     const QStringList cheminsInterdits{"/usr/bin/", "/usr/lib/", "/home/", "/opt/", "/tmp/"};
     for (int i = 0; i < arbre->topLevelItemCount(); ++i) {
         auto *top = arbre->topLevelItem(i);
@@ -175,39 +186,30 @@ int main(int argc, char **argv)
             for (const auto &p : cheminsInterdits)
                 VERIFIER(!top->text(c).contains(p), "Chemin divulgué dans l'arbre");
         }
-        for (int j = 0; j < top->childCount(); ++j) {
-            auto *ch = top->child(j);
-            for (int c = 0; c < arbre->columnCount(); ++c) {
-                for (const auto &p : cheminsInterdits)
-                    VERIFIER(!ch->text(c).contains(p), "Chemin divulgué dans un enfant de l'arbre");
-            }
-        }
     }
-    if (moteur->childCount() > 0) {
-        auto *enfant = moteur->child(0);
-        const QString attenduId = enfant->data(0, Qt::UserRole).toString();
-        VERIFIER(!attenduId.isEmpty(), "Identifiant applicatif manquant sur l'enfant");
-        arbre->setCurrentItem(enfant);
-        VERIFIER(selection(arbre, titre, enfant), "Sélection d'une application Linux incorrecte");
-        // Présélection sans lancement automatique lors de l'ouverture du lanceur.
-        lancerBoite->trigger();
-        QApplication::processEvents();
-        auto *dlg = fenetre.findChild<QDialog *>("appDialog");
-        VERIFIER(dlg && dlg->isVisible(), "Dialogue lanceur non ouvert");
-        auto *statut = dlg->findChild<QLabel *>("appStatus");
-        auto *choix = dlg->findChild<QComboBox *>("appChoice");
-        VERIFIER(statut && statut->property("state").toString() == "idle",
-                 "Lancement automatique interdit à l'ouverture");
-        const QString attenduData = (attenduId == QString::fromLatin1(AppLauncherDialog::kFirefoxAppKey))
-            ? ffElf
-            : attenduId;
-        VERIFIER(choix && choix->currentData().toString() == attenduData,
-                 "Application sélectionnée non présélectionnée dans le lanceur");
-        VERIFIER(dlg->close(), "Fermeture du lanceur échouée");
-        QApplication::processEvents();
-    }
+
+    // Filtre dans l'onglet 2.
+    auto *sessionRow = chercher(arbre, "Session Linux");
+    VERIFIER(sessionRow && selection(arbre, titre, sessionRow), "Ligne Session Linux attendue");
+    recherche->setText("Aucun résultat Antyx 42");
+    VERIFIER(compterVisibles() == 0 && !arbre->currentItem(), "Filtre vide incorrect");
+    recherche->setText("sEsSiOn");
+    VERIFIER(compterVisibles() == 1 && !sessionRow->isHidden(), "Filtre sur Session Linux incorrect");
+    recherche->clear();
+    VERIFIER(compterVisibles() == 1, "Restauration après recherche incomplète");
+
+    // launchBox ramène sur l'onglet 1 et réaffiche appDialog.
+    lancerBoite->trigger();
+    QApplication::processEvents();
+    VERIFIER(onglets->currentIndex() == 0 && dlg->isVisible(),
+             "launchBox doit revenir à l'onglet Lancer et réafficher appDialog");
 #elif defined(Q_OS_WIN)
-    VERIFIER(lancerBoite->isEnabled(), "Lancer en boîte indisponible sous Windows");
+    const int gauche = titre->mapTo(details, QPoint(0, 0)).x();
+    VERIFIER(gauche >= 0 && gauche <= 32 && titre->alignment().testFlag(Qt::AlignLeft),
+             "Titre de Détails non aligné à gauche ou marge supérieure à 32 px");
+    auto *boutonLancer = fenetre.findChild<QPushButton *>("primaryLaunch");
+    VERIFIER(lancerBoite->isEnabled() && boutonLancer && boutonLancer->isEnabled(),
+             "Lancer en boîte indisponible sous Windows");
     VERIFIER(!controle->isEnabled(), "Diagnostic Linux activé sous Windows");
     VERIFIER(!diagnostic, "Diagnostic Linux demandé sous Windows");
     VERIFIER(sandboxie->isEnabled(), "Diagnostic Sandboxie indisponible sous Windows");

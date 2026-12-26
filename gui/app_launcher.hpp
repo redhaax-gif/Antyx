@@ -43,7 +43,7 @@ public:
 
     explicit TrafficGraphWidget(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("appNetGraph"));
-        setFixedHeight(68);
+        setFixedHeight(64);
         setMinimumWidth(240);
         reset();
     }
@@ -91,11 +91,9 @@ protected:
             peak = (std::max)(peak, (std::max)(sentBuckets_[i], recvBuckets_[i]));
         }
 
-        // Ligne médiane de grille.
         p.setPen(QPen(QColor(QStringLiteral("#1b2a2e")), 1, Qt::DashLine));
         p.drawLine(padL, padT + gh / 2, padL + gw, padT + gh / 2);
 
-        // Légende et échelle compacte.
         QFont f = font();
         f.setPointSize(8);
         p.setFont(f);
@@ -128,8 +126,12 @@ private:
     QVector<quint64> recvBuckets_;
 
     static QString formatBytes(quint64 b) {
-        if (b >= 1024ULL * 1024ULL) return QStringLiteral("%1 Mio").arg(static_cast<double>(b) / (1024.0 * 1024.0), 0, 'f', 1);
-        if (b >= 1024ULL) return QStringLiteral("%1 Kio").arg(static_cast<double>(b) / 1024.0, 0, 'f', 1);
+        if (b >= 1024ULL * 1024ULL) {
+            return QStringLiteral("%1 Mio").arg(static_cast<double>(b) / (1024.0 * 1024.0), 0, 'f', 1);
+        }
+        if (b >= 1024ULL) {
+            return QStringLiteral("%1 Kio").arg(static_cast<double>(b) / 1024.0, 0, 'f', 1);
+        }
         return QStringLiteral("%1 o").arg(b);
     }
 };
@@ -148,57 +150,64 @@ public:
         setObjectName(QStringLiteral("appDialog"));
         setWindowTitle(QStringLiteral("Lancer en boîte — Antyx"));
         setModal(false);
-        resize(620, 620);
-        setMinimumSize(520, 420);
-        setMaximumHeight(680);
+        resize(560, 340);
+        setMinimumSize(500, 270);
+        setMaximumHeight(QWIDGETSIZE_MAX);
 
         auto* root = new QVBoxLayout(this);
-        root->setContentsMargins(14, 12, 14, 12);
-        root->setSpacing(7);
+        root->setContentsMargins(16, 14, 16, 14);
+        root->setSpacing(10);
 
-        auto* header = new QLabel(QStringLiteral("Application graphique isolée"), this);
+        // En-tête sobre
+        auto* header = new QLabel(QStringLiteral("Lancer une application isolée"), this);
         header->setStyleSheet(QStringLiteral("font-size: 16px; font-weight: 600; color: #ece6d8;"));
         root->addWidget(header);
+        root->setAlignment(Qt::AlignTop);
 
         auto* badge = new QLabel(
-            QStringLiteral("Écran privé  •  Réseau coupé par défaut  •  Session temporaire  •  Dossier personnel bloqué"), this);
+            QStringLiteral("Session temporaire. Les fichiers créés dans la boîte sont perdus à la fermeture."), this);
         badge->setTextFormat(Qt::PlainText);
+        badge->setWordWrap(true);
         badge->setStyleSheet(QStringLiteral("color: #9fb0b4; font-size: 12px;"));
         root->addWidget(badge);
 
-        auto* notice = new QLabel(
-            QStringLiteral("Aucun paramètre libre. Les fichiers créés disparaissent à la fermeture."), this);
-        notice->setTextFormat(Qt::PlainText);
-        notice->setWordWrap(true);
-        notice->setStyleSheet(QStringLiteral("color: #c8c2b4; font-size: 12px;"));
-        root->addWidget(notice);
+        // Carte 1 : Choix d'application & réglages de session
+        auto* configCard = new QFrame(this);
+        configCard->setObjectName(QStringLiteral("appConfigCard"));
+        auto* configCol = new QVBoxLayout(configCard);
+        configCol->setContentsMargins(12, 10, 12, 10);
+        configCol->setSpacing(8);
 
         auto* choiceRow = new QHBoxLayout();
         choiceRow->setSpacing(8);
-        auto* lbl = new QLabel(QStringLiteral("Application :"), this);
-        appChoice_ = new QComboBox(this);
+        auto* lbl = new QLabel(QStringLiteral("Application :"), configCard);
+        lbl->setStyleSheet(QStringLiteral("color: #c8c2b4;"));
+        appChoice_ = new QComboBox(configCard);
         appChoice_->setObjectName(QStringLiteral("appChoice"));
+        appChoice_->setPlaceholderText(QStringLiteral("Aucune application détectée — utilisez Parcourir…"));
         populateApps();
-        browseBtn_ = new QPushButton(QStringLiteral("Parcourir…"), this);
+        browseBtn_ = new QPushButton(QStringLiteral("Parcourir…"), configCard);
         browseBtn_->setObjectName(QStringLiteral("appBrowse"));
         browseBtn_->setToolTip(QStringLiteral(
             "Choisir un exécutable ELF Linux (/usr, /opt ou dossier personnel) sans aperçu ni exécution sur l'hôte."));
         choiceRow->addWidget(lbl);
         choiceRow->addWidget(appChoice_, 1);
         choiceRow->addWidget(browseBtn_);
-        root->addLayout(choiceRow);
+        configCol->addLayout(choiceRow);
 
         auto* optRow = new QHBoxLayout();
         optRow->setSpacing(8);
-        auto* screenLbl = new QLabel(QStringLiteral("Écran :"), this);
-        screenCombo_ = new QComboBox(this);
+        auto* screenLbl = new QLabel(QStringLiteral("Écran :"), configCard);
+        screenLbl->setStyleSheet(QStringLiteral("color: #c8c2b4;"));
+        screenCombo_ = new QComboBox(configCard);
         screenCombo_->setObjectName(QStringLiteral("appScreen"));
         screenCombo_->addItem(QStringLiteral("1024 × 700"), QStringLiteral("1024x700"));
         screenCombo_->addItem(QStringLiteral("1280 × 800"), QStringLiteral("1280x800"));
         screenCombo_->addItem(QStringLiteral("1600 × 900"), QStringLiteral("1600x900"));
 
-        auto* netLbl = new QLabel(QStringLiteral("Réseau :"), this);
-        netModeCombo_ = new QComboBox(this);
+        auto* netLbl = new QLabel(QStringLiteral("Réseau :"), configCard);
+        netLbl->setStyleSheet(QStringLiteral("color: #c8c2b4;"));
+        netModeCombo_ = new QComboBox(configCard);
         netModeCombo_->setObjectName(QStringLiteral("appNetworkMode"));
         netModeCombo_->addItem(QStringLiteral("Réseau coupé"), QStringLiteral("offline"));
         netModeCombo_->addItem(QStringLiteral("Domaines HTTPS autorisés (443)"), QStringLiteral("allowlist"));
@@ -206,20 +215,39 @@ public:
         optRow->addWidget(screenCombo_);
         optRow->addWidget(netLbl);
         optRow->addWidget(netModeCombo_, 1);
-        root->addLayout(optRow);
+        configCol->addLayout(optRow);
 
-        netSummary_ = new QLabel(this);
+        netSummary_ = new QLabel(configCard);
         netSummary_->setObjectName(QStringLiteral("appNetSummary"));
         netSummary_->setTextFormat(Qt::PlainText);
         netSummary_->setWordWrap(true);
         netSummary_->setStyleSheet(QStringLiteral("color: #9fb0b4; font-size: 12px;"));
-        root->addWidget(netSummary_);
+        configCol->addWidget(netSummary_);
 
-        allowBox_ = new QWidget(this);
+        // Options progressives : liste blanche de domaines (visible uniquement en mode filtré)
+        allowBox_ = new QWidget(configCard);
         allowBox_->setObjectName(QStringLiteral("appAllowSection"));
         auto* allowCol = new QVBoxLayout(allowBox_);
-        allowCol->setContentsMargins(0, 0, 0, 0);
+        allowCol->setContentsMargins(0, 4, 0, 0);
         allowCol->setSpacing(6);
+
+        auto* routeRow = new QHBoxLayout();
+        routeRow->addWidget(new QLabel(QStringLiteral("Sortie"), allowBox_));
+        route_ = new QComboBox(allowBox_);
+        route_->setObjectName("appRoute");
+        route_->addItem(QStringLiteral("Connexion du PC"), "host");
+        route_->addItem(QStringLiteral("Proxy SOCKS5 obligatoire"), "socks5");
+        routeRow->addWidget(route_, 1);
+        proxy_ = new QLineEdit(allowBox_);
+        proxy_->setObjectName("appProxy");
+        proxy_->setPlaceholderText(QStringLiteral("IPv4:port • sans identifiants"));
+        proxy_->setMaxLength(21);
+        routeRow->addWidget(proxy_, 1);
+        allowCol->addLayout(routeRow);
+        connect(route_, &QComboBox::currentIndexChanged, this, [this](int) {
+            if (!active_) updateControls();
+        });
+
         auto* domRow = new QHBoxLayout();
         domRow->setSpacing(6);
         domainInput_ = new QLineEdit(allowBox_);
@@ -245,16 +273,24 @@ public:
         allowList_->setObjectName(QStringLiteral("appAllowList"));
         allowList_->setMaximumHeight(68);
         allowCol->addWidget(allowList_);
-        root->addWidget(allowBox_);
+        configCol->addWidget(allowBox_);
 
+        root->addWidget(configCard);
+        privacyNote_ = new QLabel(this);
+        privacyNote_->setWordWrap(true);
+        privacyNote_->setTextFormat(Qt::PlainText);
+        privacyNote_->setStyleSheet("color: #a9c5be; padding: 6px 0;");
+        root->addWidget(privacyNote_);
+
+        // Barre d'actions principale
         auto* btnRow = new QHBoxLayout();
-        btnRow->setSpacing(10);
+        btnRow->setSpacing(8);
         startBtn_ = new QPushButton(QStringLiteral("Démarrer"), this);
         startBtn_->setObjectName(QStringLiteral("appStart"));
         stopBtn_ = new QPushButton(QStringLiteral("Arrêter"), this);
         stopBtn_->setObjectName(QStringLiteral("appStop"));
         stopBtn_->setEnabled(false);
-        reviewRulesBtn_ = new QPushButton(QStringLiteral("Revoir les règles"), this);
+        reviewRulesBtn_ = new QPushButton(QStringLiteral("Configurer les accès"), this);
         reviewRulesBtn_->setObjectName(QStringLiteral("appReviewRules"));
         btnRow->addWidget(startBtn_);
         btnRow->addWidget(stopBtn_);
@@ -262,26 +298,36 @@ public:
         btnRow->addStretch();
         root->addLayout(btnRow);
 
-        auto* logLbl = new QLabel(QStringLiteral("Activité réseau observée (par domaine) :"), this);
-        logLbl->setStyleSheet(QStringLiteral("color: #9fb0b4; font-size: 12px;"));
-        root->addWidget(logLbl);
+        // Panneau d'activité réseau (visible uniquement en session réseau active ou si événements observés)
+        netPanel_ = new QFrame(this);
+        netPanel_->setObjectName(QStringLiteral("appNetSection"));
+        auto* netCol = new QVBoxLayout(netPanel_);
+        netCol->setContentsMargins(10, 8, 10, 8);
+        netCol->setSpacing(6);
 
-        netStatsLabel_ = new QLabel(this);
+        auto* logLbl = new QLabel(QStringLiteral("Activité réseau observée (par domaine)"), netPanel_);
+        logLbl->setStyleSheet(QStringLiteral("color: #9fb0b4; font-size: 12px; font-weight: 600;"));
+        netCol->addWidget(logLbl);
+
+        netStatsLabel_ = new QLabel(netPanel_);
         netStatsLabel_->setObjectName(QStringLiteral("appNetStats"));
         netStatsLabel_->setTextFormat(Qt::PlainText);
-        netStatsLabel_->setStyleSheet(QStringLiteral("color: #ece6d8; font-size: 12px; font-weight: 600;"));
-        root->addWidget(netStatsLabel_);
+        netStatsLabel_->setStyleSheet(QStringLiteral("color: #ece6d8; font-size: 12px;"));
+        netCol->addWidget(netStatsLabel_);
 
-        netGraph_ = new TrafficGraphWidget(this);
-        root->addWidget(netGraph_);
-        updateNetStatsHeader();
+        netGraph_ = new TrafficGraphWidget(netPanel_);
+        netCol->addWidget(netGraph_);
 
-        netLog_ = new QPlainTextEdit(this);
+        netLog_ = new QPlainTextEdit(netPanel_);
         netLog_->setObjectName(QStringLiteral("appNetLog"));
         netLog_->setReadOnly(true);
-        netLog_->setMinimumHeight(105);
+        netLog_->setMinimumHeight(88);
+        netLog_->setMaximumHeight(130);
         netLog_->setPlaceholderText(QStringLiteral("Aucune activité réseau observée."));
-        root->addWidget(netLog_, 1);
+        netCol->addWidget(netLog_, 1);
+
+        root->addWidget(netPanel_, 1);
+        updateNetStatsHeader();
 
         auto* divider = new QFrame(this);
         divider->setFrameShape(QFrame::HLine);
@@ -292,15 +338,19 @@ public:
         statusLabel_->setObjectName(QStringLiteral("appStatus"));
         statusLabel_->setTextFormat(Qt::PlainText);
         statusLabel_->setWordWrap(true);
-        statusLabel_->setStyleSheet(QStringLiteral("color: #efb16b;"));
+        statusLabel_->setStyleSheet(QStringLiteral("color: #efb16b; font-size: 12px;"));
         root->addWidget(statusLabel_);
+        root->addStretch(1);
 
         setStyleSheet(QStringLiteral(
             "QDialog { background: #131e21; color: #ece6d8; font-size: 13px; }"
-            "QComboBox, QPushButton, QLineEdit, QListWidget, QPlainTextEdit { background: #162327; color: #ece6d8; border: 1px solid #2c4147; padding: 4px 8px; }"
+            "QFrame#appConfigCard, QFrame#appNetSection { background: #162327; border: 1px solid #223338; border-radius: 6px; }"
+            "QComboBox, QPushButton, QLineEdit, QListWidget { background: #10191c; color: #ece6d8; border: 1px solid #2c4147; border-radius: 4px; padding: 5px 8px; }"
+            "QPushButton { background: #1a2a2f; padding: 5px 12px; }"
+            "QPushButton#appStart:enabled { color: #141d20; background: #eab679; border-color: #efb16b; font-weight: 600; }"
             "QComboBox:focus, QPushButton:hover, QLineEdit:focus { border-color: #efb16b; }"
-            "QPushButton:disabled, QComboBox:disabled, QLineEdit:disabled { color: #6e7f83; border-color: #223338; }"
-            "QPlainTextEdit { background: #10191c; font-family: monospace; font-size: 12px; }"));
+            "QPushButton:disabled, QComboBox:disabled, QLineEdit:disabled { color: #6e7f83; border-color: #223338; background: #131e21; }"
+            "QPlainTextEdit { background: #10191c; color: #ece6d8; border: 1px solid #223338; border-radius: 4px; padding: 4px 6px; font-family: monospace; font-size: 12px; }"));
 
         resetIdleState();
 
@@ -341,6 +391,8 @@ public:
         connect(netModeCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
             if (!active_) {
                 if (netModeCombo_->currentData().toString() != QStringLiteral("allowlist")) {
+                    proxy_->clear();
+                    route_->setCurrentIndex(0);
                     allowList_->clear();
                     domainInput_->clear();
                 }
@@ -463,7 +515,7 @@ public:
             clearSessionAuthorizations();
             clearNetLog();
             appChoice_->setCurrentIndex(existing);
-            setStatus("idle", QStringLiteral("Prêt — réseau coupé par défaut, session temporaire."));
+            setStatus("idle", QStringLiteral("Réglez les permissions avant de démarrer."));
             updateControls();
             return true;
         }
@@ -548,7 +600,9 @@ public:
     }
 
     bool handleLauncherEventLine(const QByteArray& line) {
-        return parseNetworkEventLine(line);
+        const bool ok = parseNetworkEventLine(line);
+        if (ok) updateControls();
+        return ok;
     }
 
     void stopAndCleanupSync() {
@@ -561,10 +615,12 @@ public:
 protected:
     void closeEvent(QCloseEvent* e) override {
         stopAndCleanupSync();
+        if (!isWindow()) { e->accept(); return; }
         QDialog::closeEvent(e);
     }
 
     void reject() override {
+        if (!isWindow()) return;
         stopAndCleanupSync();
         QDialog::reject();
     }
@@ -583,6 +639,8 @@ private:
 
     QComboBox* appChoice_ = nullptr;
     QComboBox* screenCombo_ = nullptr;
+    QComboBox* route_ = nullptr;
+    QLineEdit* proxy_ = nullptr;
     QComboBox* netModeCombo_ = nullptr;
     QWidget* allowBox_ = nullptr;
     QLineEdit* domainInput_ = nullptr;
@@ -591,7 +649,9 @@ private:
     QPushButton* domainRemoveBtn_ = nullptr;
     QPushButton* domainClearBtn_ = nullptr;
     QListWidget* allowList_ = nullptr;
+    QLabel* privacyNote_ = nullptr;
     QLabel* netSummary_ = nullptr;
+    QFrame* netPanel_ = nullptr;
     QLabel* netStatsLabel_ = nullptr;
     TrafficGraphWidget* netGraph_ = nullptr;
     QPlainTextEdit* netLog_ = nullptr;
@@ -632,32 +692,12 @@ private:
 
     void populateApps() {
 #if defined(Q_OS_LINUX)
-        struct AppEntry {
-            const char* id;
-            const char* label;
-        };
-        static constexpr AppEntry kApps[] = {
-            {"xclock", "Horloge (xclock)"},
-            {"xcalc", "Calculatrice (xcalc)"},
-            {"xeyes", "Yeux suiveurs (xeyes)"},
-            {"xedit", "Éditeur simple (xedit)"},
-        };
-        for (const auto& entry : kApps) {
-            const QString id = QString::fromLatin1(entry.id);
-            if (QFileInfo(QStringLiteral("/usr/bin/") + id).isExecutable()) {
-                appChoice_->addItem(QString::fromUtf8(entry.label), id);
-            }
-        }
         QString ffElf;
         if (detectFirefoxElf(ffElf)) {
-            appChoice_->addItem(QStringLiteral("Firefox (navigateur)"), ffElf);
+            appChoice_->addItem(QStringLiteral("Firefox"), ffElf);
+            appChoice_->setCurrentIndex(0);
         }
 #endif
-    }
-
-    static bool isSupportedAppId(const QString& id) {
-        return id == QStringLiteral("xclock") || id == QStringLiteral("xcalc") ||
-               id == QStringLiteral("xeyes") || id == QStringLiteral("xedit");
     }
 
     static bool isFirefoxCanonical(const QString& target) {
@@ -665,11 +705,12 @@ private:
     }
 
     bool isFirefoxSelected() const {
-        return appChoice_ && isFirefoxCanonical(appChoice_->currentData().toString());
+        return appChoice_ && appChoice_->currentIndex() >= 0
+            && isFirefoxCanonical(appChoice_->currentData().toString());
     }
 
     bool isCustomElfSelected() const {
-        if (!appChoice_) return false;
+        if (!appChoice_ || appChoice_->currentIndex() < 0) return false;
         const QString data = appChoice_->currentData().toString();
         return data.startsWith(QLatin1Char('/')) && !isFirefoxCanonical(data);
     }
@@ -679,6 +720,8 @@ private:
     }
 
     void clearSessionAuthorizations() {
+        proxy_->clear();
+        route_->setCurrentIndex(0);
         if (allowList_) allowList_->clear();
         if (domainInput_) domainInput_->clear();
         if (netModeCombo_ && netModeCombo_->currentIndex() != 0) {
@@ -710,7 +753,7 @@ private:
             ? QStringLiteral("≥ %1").arg(kMaxDeniedDomains)
             : QString::number(deniedDomains_.size());
         netStatsLabel_->setText(
-            QStringLiteral("Domaines bloqués : %1  •  Connexions autorisées : %2  •  Cumul ↑ %3 o / ↓ %4 o")
+            QStringLiteral("Bloqués : %1  •  Autorisés : %2  •  Cumul ↑ %3 o / ↓ %4 o")
                 .arg(deniedTxt)
                 .arg(allowedConnCount_)
                 .arg(totalSent)
@@ -731,10 +774,14 @@ private:
 
     void updateControls() {
 #if defined(Q_OS_LINUX)
-        const bool hasChoice = appChoice_->count() > 0;
+        const bool hasChoice = appChoice_->count() > 0 && appChoice_->currentIndex() >= 0;
         const bool isFf = isFirefoxSelected();
         const bool isCustom = isCustomElfSelected();
         const bool netCapable = isFf || isCustom;
+        privacyNote_->setVisible(!active_ && netCapable);
+        privacyNote_->setText(isFf
+            ? QStringLiteral("Firefox utilise un profil neuf. WebRTC, WebGL, géolocalisation, caméra et micro sont désactivés. Certains sites peuvent fonctionner différemment.")
+            : QStringLiteral("L’application doit prendre en charge le proxy HTTPS pour accéder aux sites autorisés."));
         if (!netCapable && !active_ && netModeCombo_->currentIndex() != 0) {
             netModeCombo_->setCurrentIndex(0);
         }
@@ -744,7 +791,11 @@ private:
         browseBtn_->setEnabled(!active_);
         screenCombo_->setEnabled(!active_);
         netModeCombo_->setEnabled(netCapable && !active_);
-        allowBox_->setVisible(allowMode);
+        const bool socks = allowMode && route_->currentData() == QStringLiteral("socks5");
+        route_->setEnabled(!active_);
+        proxy_->setVisible(socks);
+        proxy_->setEnabled(!active_);
+        allowBox_->setVisible(allowMode && !active_);
         const bool hasRow = allowList_->currentRow() >= 0;
         domainInput_->setEnabled(allowMode && !active_);
         domainAddBtn_->setEnabled(allowMode && !active_ && allowList_->count() < kMaxAllowedDomains);
@@ -752,29 +803,38 @@ private:
         domainRemoveBtn_->setEnabled(allowMode && !active_ && hasRow);
         domainClearBtn_->setEnabled(allowMode && !active_ && allowList_->count() > 0);
         allowList_->setEnabled(allowMode && !active_);
-        reviewRulesBtn_->setVisible(netCapable);
+        reviewRulesBtn_->setVisible(netCapable && !active_ && !allowMode);
         reviewRulesBtn_->setEnabled(netCapable && !active_);
 
         startBtn_->setEnabled(hasChoice && !active_);
+        stopBtn_->setVisible(active_);
+        startBtn_->setVisible(!active_);
         stopBtn_->setEnabled(active_ && !stopping_);
 
-        const bool showNetViz = allowMode || (active_ && activeAllowedCount_ > 0);
-        if (netStatsLabel_) netStatsLabel_->setVisible(showNetViz);
-        if (netGraph_) netGraph_->setVisible(showNetViz);
+        // Journal et graphique réseau visibles uniquement en session réseau active ou si des événements sont présents.
+        const bool showNetPanel = (active_ && activeAllowedCount_ > 0) || !domainOrder_.isEmpty();
+        if (netPanel_) netPanel_->setVisible(showNetPanel);
 
-        if (allowMode && isCustom) {
+        if (!hasChoice) {
+            netSummary_->setText(QStringLiteral(
+                "Sélectionnez une application avec Parcourir… (réseau coupé par défaut, sans paramètres libres)."));
+        } else if (socks) {
+            netSummary_->setText(QStringLiteral(
+                "SOCKS5 obligatoire • DNS via le proxy • %1 domaine(s) sur le port 443. "
+                "La session se ferme si le proxy devient indisponible.").arg(allowList_->count()));
+        } else if (allowMode && isCustom) {
             netSummary_->setText(QStringLiteral(
                 "Proxy HTTPS compatible requis • aucun accès direct • DNS hôte et IP publique visibles • "
-                "TCP 443 filtré par nom CONNECT, sans inspection de contenu • Entrées externes bloquées, réponses permises (%1/%2). Réinitialisé après arrêt.")
+                "TCP 443 filtré par nom CONNECT (%1/%2). Réinitialisé après arrêt.")
                 .arg(allowList_->count()).arg(kMaxAllowedDomains));
         } else if (allowMode) {
             netSummary_->setText(QStringLiteral(
-                "DNS hôte et IP publique visibles • TCP 443 filtré par nom CONNECT, sans inspection de contenu • "
-                "Entrées externes bloquées, réponses permises (%1/%2). Réinitialisé après arrêt.")
+                "DNS hôte et IP publique visibles • TCP 443 filtré par nom CONNECT, sans inspection de contenu (%1/%2). "
+                "Réinitialisé après arrêt.")
                 .arg(allowList_->count()).arg(kMaxAllowedDomains));
         } else {
             netSummary_->setText(QStringLiteral(
-                "Réseau coupé : aucune connexion sortante ni entrante. Les autorisations ne persistent pas entre sessions."));
+                "Réseau coupé. Seules les communications internes à la boîte restent possibles."));
         }
 #else
         appChoice_->setEnabled(false);
@@ -782,8 +842,7 @@ private:
         screenCombo_->setEnabled(false);
         netModeCombo_->setEnabled(false);
         allowBox_->setVisible(false);
-        if (netStatsLabel_) netStatsLabel_->setVisible(false);
-        if (netGraph_) netGraph_->setVisible(false);
+        if (netPanel_) netPanel_->setVisible(false);
         reviewRulesBtn_->setVisible(false);
         reviewRulesBtn_->setEnabled(false);
         startBtn_->setEnabled(false);
@@ -795,10 +854,10 @@ private:
     void resetIdleState() {
 #if defined(Q_OS_LINUX)
         if (appChoice_->count() > 0) {
-            setStatus("idle", QStringLiteral("Prêt — réseau coupé par défaut, session temporaire."));
+            setStatus("idle", QStringLiteral("Réglez les permissions avant de démarrer."));
         } else {
-            setStatus("error", QStringLiteral(
-                "Aucune application par défaut détectée. Utilisez Parcourir… pour choisir un exécutable ELF."));
+            setStatus("idle", QStringLiteral(
+                "Aucune application détectée — utilisez Parcourir… pour choisir un exécutable ELF."));
         }
 #else
         setStatus("error", QStringLiteral("Indisponible : le lancement graphique en boîte requiert Linux."));
@@ -854,14 +913,13 @@ private:
         else if (kind == "FLOW") label = QStringLiteral("Trafic  ");
         else return false;
 
-        QString domain;
         const QString rawDom = QString::fromLatin1(parts[2]).trimmed().toLower();
         if (rawDom.isEmpty() || rawDom.size() > 253) return false;
         for (const QChar ch : rawDom) {
             const ushort u = ch.unicode();
             if (u < 0x21 || u > 0x7e) return false;
         }
-        domain = rawDom;
+        const QString& domain = rawDom;
 
         bool okSent = false, okRecv = false;
         const quint64 sent = parts[3].toULongLong(&okSent, 10);
@@ -900,7 +958,7 @@ private:
             }
             domainOrder_.append(domain);
         }
-        // ALLOW et FLOW sont cumulatifs par domaine : conserver la derniere valeur sans sommer les doublons.
+        // ALLOW et FLOW sont cumulatifs par domaine : conserver la dernière valeur sans sommer les doublons.
         const auto prev = domainStats_.value(domain);
         const quint64 newSent = (std::max)(prev.sent, sent);
         const quint64 newRecv = (std::max)(prev.recv, recv);
@@ -987,30 +1045,23 @@ private:
         updateControls();
         return;
 #else
-        const QString selected = appChoice_->currentData().toString();
-        QString launchArg;
-        QString appKey;
-        if (isSupportedAppId(selected)) {
-            if (!QFileInfo(QStringLiteral("/usr/bin/") + selected).isExecutable()) {
-                setStatus("error", QStringLiteral("Application absente dans /usr/bin."));
-                updateControls();
-                return;
-            }
-            launchArg = selected;
-            appKey = selected;
-        } else {
-            QString canon;
-            if (!validateCustomElfPath(selected, canon)) {
-                setStatus("error", QStringLiteral(
-                    "Exécutable refusé : fichier ELF exécutable requis sous /usr, /opt ou dossier personnel."));
-                updateControls();
-                return;
-            }
-            launchArg = canon;
-            appKey = isFirefoxCanonical(canon)
-                ? QString::fromLatin1(kFirefoxAppKey)
-                : QString::fromLatin1(kCustomAppKey);
+        if (appChoice_->count() <= 0 || appChoice_->currentIndex() < 0) {
+            setStatus("error", QStringLiteral("Choisissez d'abord une application via Parcourir…"));
+            updateControls();
+            return;
         }
+        const QString selected = appChoice_->currentData().toString();
+        QString canon;
+        if (!validateCustomElfPath(selected, canon)) {
+            setStatus("error", QStringLiteral(
+                "Exécutable refusé : fichier ELF exécutable requis sous /usr, /opt ou dossier personnel."));
+            updateControls();
+            return;
+        }
+        const QString launchArg = canon;
+        const QString appKey = isFirefoxCanonical(canon)
+            ? QString::fromLatin1(kFirefoxAppKey)
+            : QString::fromLatin1(kCustomAppKey);
 
         const QString screenVal = screenCombo_->currentData().toString();
         if (screenVal != QStringLiteral("1024x700") &&
@@ -1021,10 +1072,15 @@ private:
             return;
         }
 
+        const bool useProxy = route_->currentData().toString() == QStringLiteral("socks5");
+        if (useProxy && (proxy_->text().trimmed().isEmpty() ||
+                         netModeCombo_->currentData().toString() != QStringLiteral("allowlist"))) {
+            setStatus("error", QStringLiteral("Indiquez le proxy au format IPv4:port. Aucun lancement direct."));
+            return;
+        }
         QStringList allowDomains;
-        const bool isCustomProxyTarget = !isSupportedAppId(selected) && !isFirefoxCanonical(launchArg);
-        const bool allowMode = !isSupportedAppId(selected)
-            && netModeCombo_->currentData().toString() == QStringLiteral("allowlist");
+        const bool isCustomProxyTarget = !isFirefoxCanonical(launchArg);
+        const bool allowMode = (netModeCombo_->currentData().toString() == QStringLiteral("allowlist"));
         if (allowMode) {
             if (allowList_->count() < 1 || allowList_->count() > kMaxAllowedDomains) {
                 setStatus("error", QStringLiteral("Ajoutez entre 1 et 16 domaines publics ou utilisez le mode réseau coupé."));
@@ -1068,6 +1124,8 @@ private:
         proc_->setWorkingDirectory(tempDir_->path());
 
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.remove(QStringLiteral("ANTYX_SOCKS5"));
+        if (useProxy) env.insert(QStringLiteral("ANTYX_SOCKS5"), proxy_->text().trimmed());
         env.remove(QStringLiteral("ANTYX_ALLOW"));
         env.remove(QStringLiteral("ANTYX_PROXY_APP"));
         env.insert(QStringLiteral("ANTYX_SCREEN"), screenVal);
@@ -1117,7 +1175,7 @@ private:
             }
         });
 
-        connect(proc_.get(), &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
+        connect(proc_.get(), &QProcess::finished, this, [this, useProxy](int exitCode, QProcess::ExitStatus exitStatus) {
             if (!active_) return;
             if (proc_) {
                 processStdoutChunk(proc_->readAllStandardOutput());
@@ -1130,7 +1188,9 @@ private:
             } else if (exitStatus == QProcess::NormalExit && exitCode == 0) {
                 setStatus("stopped", QStringLiteral("Application fermée normalement (session temporaire et autorisations effacées)."));
             } else {
-                setStatus("error", QStringLiteral("Lancement refusé ou interrompu."));
+                setStatus("error", useProxy
+                    ? QStringLiteral("Session refusée ou interrompue. Vérifiez le proxy SOCKS5. Aucun repli direct.")
+                    : QStringLiteral("Lancement refusé ou interrompu."));
             }
             updateControls();
         });

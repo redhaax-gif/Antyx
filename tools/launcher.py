@@ -225,6 +225,11 @@ def filtered_command(args, endpoint, custom_exe=None):
 
 def run(raw_arg):
     allow = os.environ.get('ANTYX_ALLOW', '')
+    gateway_env = {'ANTYX_ALLOW': allow}
+    if 'ANTYX_SOCKS5' in os.environ:
+        if not allow or not os.environ['ANTYX_SOCKS5']:
+            return 69
+        gateway_env['ANTYX_SOCKS5'] = os.environ['ANTYX_SOCKS5']
     size = os.environ.get('ANTYX_SCREEN', '1024x700')
     if size not in ('1024x700', '1280x800', '1600x900'):
         return 69
@@ -258,7 +263,7 @@ def run(raw_arg):
                     endpoint = Path(tmp) / 'connect'
                     gateway = sp.Popen(
                         ['/usr/bin/python3', '-I', '-B', str(Path(__file__).with_name('gateway.py')),
-                         str(endpoint)], env={'ANTYX_ALLOW': allow}, stdin=sp.DEVNULL,
+                         str(endpoint)], env=gateway_env, stdin=sp.DEVNULL,
                         stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0, preexec_fn=child_guard)
                     if (not select.select([gateway.stdout], [], [], 4)[0]
                             or gateway.stdout.readline(32).strip() != b'LISTENING'
@@ -286,6 +291,11 @@ def run(raw_arg):
                 args = command(target, display, cookie, target_fd=target_fd)
                 if gateway:
                     args = filtered_command(args, endpoint, target.sandbox_exe if custom else None)
+                elif target.sandbox_exe == '/usr/lib/firefox/firefox':
+                    args = args[:-2] + [
+                        '--dir', '/run/antyx', '--ro-bind',
+                        str(Path(__file__).with_name('bridge.py')), '/run/antyx/bridge.py',
+                        '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py', '--offline']
                 client = sp.Popen(args,
                                   env={}, cwd=tmp, pass_fds=pass_fds,
                                   stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,

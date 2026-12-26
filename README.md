@@ -5,11 +5,13 @@
 
 ## Lancer une application graphique sous Linux
 
-Dans **Lancer en boîte**, utilisez **Parcourir…** pour choisir un exécutable
-Linux natif (ELF) de confiance, par exemple `/usr/bin/xed` sur Mint. Cliquez sur
-**Démarrer**. La fenêtre apparaît sur un écran X11 redimensionnable, hors ligne par défaut.
-Les raccourcis pour `xclock`, `xcalc`, `xeyes` et `xedit` restent disponibles
-si ces programmes sont installés. Une seule session peut être active à la fois.
+Dans la page **Lancer** intégrée à l’interface principale, choisissez **Firefox
+(navigateur)** s’il est installé ou utilisez **Parcourir…** pour sélectionner un
+exécutable Linux natif (ELF) de confiance, par exemple `/usr/bin/xed` sur Mint.
+Aucun utilitaire X11 de démonstration (`xclock`, `xcalc`, `xeyes`, `xedit`) n’est
+affiché dans l’interface. Cliquez sur **Démarrer**. La fenêtre apparaît sur un
+écran X11 redimensionnable, hors ligne par défaut. Une seule session peut être
+active à la fois.
 
 Le binaire doit se trouver sous `/usr`, `/opt` ou dans votre dossier personnel.
 Hors de `/usr`, seul le fichier sélectionné est monté en lecture seule. Les
@@ -17,47 +19,54 @@ applications qui dépendent de fichiers voisins, d’un service du bureau, d’u
 script de démarrage ou d’un accès Internet peuvent échouer. Les fichiers
 `.desktop` et les commandes avec arguments ne sont pas pris en charge.
 
-**La session est temporaire.** Les fichiers créés dans la boîte disparaissent
-quand on l’arrête. Utilisez **Arrêter** ou fermez le lanceur. N’y confiez pas
-de données sensibles. Le processus Qt et le serveur Xephyr utilisent le bureau
-hôte. La boîte ne protège pas contre un hôte compromis.
+**La session est temporaire.** Le profil Firefox créé pour la boîte est jetable
+et durci (proxy local forcé, pas de bascule directe, préchargement DNS, DoH/TRR,
+portail captif et télémétrie désactivés). Les fichiers créés dans la boîte
+disparaissent quand on l’arrête. Utilisez **Arrêter** ou fermez l’application.
+N’y confiez pas de données sensibles. Le processus Qt et le serveur Xephyr
+utilisent le bureau hôte. La boîte ne protège pas contre un hôte compromis.
 
-### Autoriser des destinations sur Mint
+### Autoriser des destinations sur Mint (et sortie SOCKS5 optionnelle)
 
-1. Pour essayer dans **Lancer en boîte**, choisissez **Firefox (navigateur)** et la taille de l’écran.
-   Antyx reconnaît le binaire natif `/usr/lib/firefox/firefox` de Mint, y compris
-   si vous sélectionnez le raccourci `/usr/bin/firefox`. Les éditions Snap et
-   Flatpak ne sont pas couvertes.
+1. Dans la page **Lancer**, choisissez **Firefox (navigateur)** ou un exécutable
+   ELF via **Parcourir…**, puis la taille de l’écran. Antyx reconnaît le binaire
+   natif `/usr/lib/firefox/firefox` de Mint, y compris via `/usr/bin/firefox`.
+   Les éditions Snap et Flatpak ne sont pas couvertes.
 2. Choisissez le mode réseau filtré et ajoutez le nom exact, par exemple
    `example.com`. Le préfixe `www.`, les sous-domaines et les sites tiers
    nécessitent chacun une autorisation distincte. La limite est de 16 noms.
-3. Démarrez puis saisissez `https://example.com/` dans la barre d’adresse.
-   Le journal regroupe les décisions par domaine. Les courbes montrent les
-   volumes transmis dans les tunnels sur les 30 dernières secondes.
-4. Cliquez sur **Arrêter** avant de modifier la liste. Les autorisations sont
+3. En option, indiquez une sortie **SOCKS5 sans authentification** au format
+   `IPv4:port` (adresse IPv4 numérique **loopback ou publique** uniquement).
+   La résolution DNS est alors effectuée uniquement par le proxy SOCKS5 (aucun
+   DNS local, aucun repli direct). Un précontrôle valide le proxy avant le
+   démarrage et une sonde périodique (~2 s) surveille sa disponibilité en session.
+4. Démarrez puis saisissez `https://example.com/` dans la barre d’adresse.
+   Le journal et les courbes n’apparaissent qu’en session filtrée active : ils
+   regroupent les décisions par domaine et les volumes transmis sur 30 secondes.
+5. Cliquez sur **Arrêter** avant de modifier les règles. Les autorisations sont
    effacées après chaque session. Un nouveau lancement se fait hors ligne par défaut.
 
 ![Firefox sur Mint avec les tentatives bloquées au démarrage](docs/firefox-filter.png)
 
-Le filtre contrôle les destinations demandées au relais sur TCP 443. Il utilise
-le DNS de l’hôte et son adresse IP publique reste visible. Aucun port entrant
-n’est publié. Les réponses aux connexions permises peuvent contenir des données
-sensibles ou malveillantes. Le relais ne déchiffre pas les échanges et ne peut
-pas distinguer deux sites servis dans le même tunnel. Ce mode expérimental
-ne fournit ni anonymat ni VPN. Avec **Parcourir…**, un autre exécutable graphique natif peut aussi utiliser
-le filtre si son client HTTP respecte les variables de proxy HTTPS. Il ne dispose
-d’aucun accès direct. Les quatre raccourcis X11 restent hors ligne.
-Voir [le périmètre et les tests](docs/security/network.md).
+Le filtre contrôle les destinations demandées au relais sur TCP 443. Sans SOCKS5,
+il utilise le DNS de l’hôte et son adresse IP publique reste visible. Avec SOCKS5,
+un proxy fiable est requis et la détection d’une coupure n’est pas instantanée
+(sonde périodique ~2 s). Aucun port entrant n’est publié, **aucun VPN natif**
+n’est fourni et le relais ne déchiffre pas les échanges. Les réponses aux
+connexions permises peuvent contenir des données sensibles ou malveillantes.
+Avec **Parcourir…**, un autre exécutable graphique natif peut aussi utiliser le
+filtre si son client HTTP respecte les variables de proxy HTTPS ; il ne dispose
+d’aucun accès direct. Voir [le périmètre et les tests](docs/security/network.md)
+ainsi que le [bilan d’observation BrowserLeaks](docs/security/browserleaks.md).
 
-Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr, xwininfo et au
-moins un exécutable graphique compatible. Sous Mint, les paquets correspondants
-incluent `bubblewrap`, `xserver-xephyr`, `x11-utils` et `x11-apps`.
-Le lancement échoue si le confinement ou l’écran ne peut pas être créé.
-Aucun programme n’est relancé directement sur l’hôte.
+Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr et xwininfo.
+Sous Mint, les paquets correspondants incluent `bubblewrap`, `xserver-xephyr`
+et `x11-utils`. Le lancement échoue si le confinement ou l’écran ne peut pas
+être créé. Aucun programme n’est relancé directement sur l’hôte.
 
-L’arborescence principale n’affiche plus aucune simulation ni fausse donnée :
-elle reflète les applications Linux compatibles réellement installées et l’état
-de session observé en direct (ou l’état des services Sandboxie sous Windows).
+L’interface n’affiche aucune simulation ni fausse donnée : elle reflète
+uniquement Firefox (s’il est installé), l’exécutable choisi via **Parcourir…**
+et l’état réel de session observé en direct (ou l’état Sandboxie sous Windows).
 
 ![Interface Antyx sous Linux Mint](docs/interface.png)
 
