@@ -90,7 +90,7 @@ int main(int argc, char **argv)
     auto *appDlg = dynamic_cast<AppLauncherDialog *>(dialogue.data());
     EXIGER(appDlg);
     auto *choix = dialogue->findChild<QComboBox *>("appChoice");
-    auto *ecran = dialogue->findChild<QComboBox *>("appScreen");
+    EXIGER(!dialogue->findChild<QComboBox *>("appScreen"));
     auto *modeReseau = dialogue->findChild<QComboBox *>("appNetworkMode");
     auto *allowSection = dialogue->findChild<QWidget *>("appAllowSection");
     auto *netSection = dialogue->findChild<QWidget *>("appNetSection");
@@ -103,12 +103,10 @@ int main(int argc, char **argv)
     auto *demarrer = dialogue->findChild<QPushButton *>("appStart");
     auto *arreter = dialogue->findChild<QPushButton *>("appStop");
     QPointer<QLabel> statut = dialogue->findChild<QLabel *>("appStatus");
-    EXIGER(choix && ecran && modeReseau && allowSection && netSection && domaineInput
+    EXIGER(choix && modeReseau && allowSection && netSection && domaineInput
            && domaineAdd && domaineRemove && allowList && netLog && parcourir
            && demarrer && arreter && statut);
     EXIGER(parcourir->isEnabled());
-    EXIGER(ecran->currentData().toString() == "1024x700");
-    EXIGER(ecran->findData("1280x800") >= 0 && ecran->findData("1600x900") >= 0);
     EXIGER(modeReseau->currentData().toString() == "offline");
     EXIGER(netLog->toPlainText().isEmpty());
     // Sections progressives masquées au repos en mode réseau coupé.

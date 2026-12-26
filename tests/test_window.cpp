@@ -55,7 +55,8 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     const bool diagnostic = qgetenv("ANTYX_TEST_LINUX") == "1";
-    QTimer::singleShot(diagnostic ? 40000 : 10000, &app, [] {
+    const bool testPrivacy = qgetenv("ANTYX_TEST_PRIVACY") == "1";
+    QTimer::singleShot((diagnostic || testPrivacy) ? 60000 : 10000, &app, [] {
         qCritical() << "Délai global dépassé";
         std::_Exit(EXIT_FAILURE);
     });
@@ -91,10 +92,11 @@ int main(int argc, char **argv)
     auto *badgeSession = fenetre.findChild<QLabel *>("sessionBadge");
     auto *resumePerms = fenetre.findChild<QLabel *>("permissionsSummary");
     auto *controle = fenetre.findChild<QAction *>("isolationCheck");
+    auto *confidentialite = fenetre.findChild<QAction *>("privacyCheck");
     auto *sandboxie = fenetre.findChild<QAction *>("sandboxieStatus");
 
     VERIFIER(arbre && recherche && titre && journal && lancerBoite
-             && badgeSession && resumePerms && controle && sandboxie,
+             && badgeSession && resumePerms && controle && confidentialite && sandboxie,
              "Composant principal absent");
 
     // Contrôles de mise en page compacte et de ressources.
@@ -152,7 +154,26 @@ int main(int argc, char **argv)
 #if defined(Q_OS_LINUX)
     VERIFIER(lancerBoite->isEnabled(), "Lancer en boîte indisponible sous Linux");
     VERIFIER(controle->isEnabled(), "Diagnostic Linux indisponible sous Linux");
+    VERIFIER(confidentialite->isEnabled(), "Contrôle confidentialité indisponible sous Linux");
+    VERIFIER(fenetre.findChild<QPushButton *>("runPrivacyBtn") != nullptr,
+             "Bouton Tester confidentialité absent");
     VERIFIER(!sandboxie->isEnabled(), "Diagnostic Sandboxie activé sous Linux");
+
+    // Vérification pure du parseur JSON et des verdicts BrowserLeaks (sans lancer de processus).
+    {
+        QList<PrivacyCheckDialog::LocalCheck> parsed;
+        VERIFIER(PrivacyCheckDialog::parseLocalJson(
+                     R"({"checks":[{"name":"A","passed":true,"advice":"OK"},{"name":"B","passed":false,"advice":"Fix"}]})",
+                     parsed)
+                 && parsed.size() == 2 && parsed[0].passed && !parsed[1].passed,
+                 "Parseur JSON local invalide");
+        VERIFIER(!PrivacyCheckDialog::parseLocalJson("{}", parsed), "JSON vide accepté à tort");
+        VERIFIER(PrivacyCheckDialog::verdictLabel("visible") == "IP visible"
+                 && PrivacyCheckDialog::verdictLabel("gpc") == "signal GPC actif"
+                 && PrivacyCheckDialog::verdictLabel("unknown") == "non concluant"
+                 && PrivacyCheckDialog::verdictLabel("bogus").isEmpty(),
+                 "Table des verdicts BrowserLeaks invalide");
+    }
 
     // Accueil V2 : deux onglets supérieurs, lanceur intégré directement dans l'onglet 1.
     auto *onglets = fenetre.findChild<QTabWidget *>("mainTabs");
@@ -211,6 +232,7 @@ int main(int argc, char **argv)
     VERIFIER(lancerBoite->isEnabled() && boutonLancer && boutonLancer->isEnabled(),
              "Lancer en boîte indisponible sous Windows");
     VERIFIER(!controle->isEnabled(), "Diagnostic Linux activé sous Windows");
+    VERIFIER(!confidentialite->isEnabled(), "Contrôle confidentialité activé sous Windows");
     VERIFIER(!diagnostic, "Diagnostic Linux demandé sous Windows");
     VERIFIER(sandboxie->isEnabled(), "Diagnostic Sandboxie indisponible sous Windows");
 
@@ -266,6 +288,50 @@ int main(int argc, char **argv)
         VERIFIER(lignes.filter("[Diagnostic Linux]") == QStringList{succes},
                  "Résultat Linux absent, incorrect ou multiple :" << lignes);
     }
+
+#if defined(Q_OS_LINUX)
+    if (testPrivacy) {
+        confidentialite->trigger();
+        QApplication::processEvents();
+        auto *privDlg = fenetre.findChild<QDialog *>("privacyDialog");
+        VERIFIER(privDlg && privDlg->isVisible(), "Dialogue de confidentialité absent");
+        auto *scoreLbl = privDlg->findChild<QLabel *>("privacyScore");
+        auto *privTree = privDlg->findChild<QTreeWidget *>("privacyResults");
+        auto *privStatus = privDlg->findChild<QLabel *>("privacyStatus");
+        VERIFIER(scoreLbl && privTree && privStatus, "Composants du dialogue confidentialité absents");
+
+        QEventLoop bouclePriv;
+        QTimer limPriv;
+        limPriv.setSingleShot(true);
+        QTimer pollPriv;
+        QObject::connect(&limPriv, &QTimer::timeout, &bouclePriv, &QEventLoop::quit);
+        QObject::connect(&pollPriv, &QTimer::timeout, &bouclePriv, [&] {
+            const QString st = privStatus->property("state").toString();
+            if (st == "done" || st == "error" || st == "stopped")
+                bouclePriv.quit();
+        });
+        limPriv.start(45000);
+        pollPriv.start(100);
+        bouclePriv.exec();
+        pollPriv.stop();
+
+        VERIFIER(limPriv.isActive(), "Scan local confidentialité expiré");
+        VERIFIER(privStatus->property("state").toString() == "done",
+                 "Scan local confidentialité non concluant :" << privStatus->text());
+        VERIFIER(scoreLbl->text().contains("Protections Firefox :"),
+                 "Score Protections Firefox absent :" << scoreLbl->text());
+        VERIFIER(privTree->topLevelItemCount() >= 6,
+                 "Nombre de contrôles insuffisant :" << privTree->topLevelItemCount());
+
+        const QString capPriv = qEnvironmentVariable("ANTYX_PRIVACY_SCREENSHOT");
+        if (!capPriv.isEmpty()) {
+            VERIFIER(privDlg->grab().save(capPriv, "PNG"),
+                     "Impossible d'enregistrer la capture du dialogue confidentialité");
+        }
+        VERIFIER(privDlg->close(), "Fermeture du dialogue confidentialité échouée");
+        QApplication::processEvents();
+    }
+#endif
 
     qInfo() << "Contrôles de la fenêtre Antyx réussis";
     return EXIT_SUCCESS;

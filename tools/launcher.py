@@ -25,6 +25,269 @@ PARENT = os.getpid()
 LIBC = ctypes.CDLL(None, use_errno=True)
 stopping = False
 
+_X11_IS_VIEWABLE = 2
+_X11_STRUCTURE_MASK = 1 << 17
+_X11_SUBSTRUCTURE_MASK = 1 << 19
+_X11_ANY_PROPERTY_TYPE = 0
+_X11_SECONDARY_TYPES = (
+    b'_NET_WM_WINDOW_TYPE_DIALOG',
+    b'_NET_WM_WINDOW_TYPE_MENU',
+    b'_NET_WM_WINDOW_TYPE_POPUP_MENU',
+    b'_NET_WM_WINDOW_TYPE_DROPDOWN_MENU',
+    b'_NET_WM_WINDOW_TYPE_TOOLTIP',
+    b'_NET_WM_WINDOW_TYPE_UTILITY',
+    b'_NET_WM_WINDOW_TYPE_NOTIFICATION',
+    b'_NET_WM_WINDOW_TYPE_COMBO',
+    b'_NET_WM_WINDOW_TYPE_SPLASH',
+)
+
+
+class _XWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ('x', ctypes.c_int),
+        ('y', ctypes.c_int),
+        ('width', ctypes.c_int),
+        ('height', ctypes.c_int),
+        ('border_width', ctypes.c_int),
+        ('depth', ctypes.c_int),
+        ('visual', ctypes.c_void_p),
+        ('root', ctypes.c_ulong),
+        ('c_class', ctypes.c_int),
+        ('bit_gravity', ctypes.c_int),
+        ('win_gravity', ctypes.c_int),
+        ('backing_store', ctypes.c_int),
+        ('backing_planes', ctypes.c_ulong),
+        ('backing_pixel', ctypes.c_ulong),
+        ('save_under', ctypes.c_int),
+        ('colormap', ctypes.c_ulong),
+        ('map_installed', ctypes.c_int),
+        ('map_state', ctypes.c_int),
+        ('all_event_masks', ctypes.c_long),
+        ('your_event_mask', ctypes.c_long),
+        ('do_not_propagate_mask', ctypes.c_long),
+        ('override_redirect', ctypes.c_int),
+        ('screen', ctypes.c_void_p),
+    ]
+
+
+_X11_ERR_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+_X11_IGNORE_ERR = _X11_ERR_CB(lambda _dpy, _ev: 0)
+
+
+def _load_libx11():
+    try:
+        x11 = ctypes.CDLL('libX11.so.6')
+    except OSError:
+        return None
+    x11.XSetErrorHandler.argtypes = [_X11_ERR_CB]
+    x11.XSetErrorHandler.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    x11.XCloseDisplay.restype = ctypes.c_int
+    x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+    x11.XDefaultScreen.restype = ctypes.c_int
+    x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    x11.XDisplayWidth.restype = ctypes.c_int
+    x11.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    x11.XDisplayHeight.restype = ctypes.c_int
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    x11.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+    x11.XSelectInput.restype = ctypes.c_int
+    x11.XPending.argtypes = [ctypes.c_void_p]
+    x11.XPending.restype = ctypes.c_int
+    x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    x11.XNextEvent.restype = ctypes.c_int
+    x11.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_XWindowAttributes)]
+    x11.XGetWindowAttributes.restype = ctypes.c_int
+    x11.XQueryTree.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)), ctypes.POINTER(ctypes.c_uint),
+    ]
+    x11.XQueryTree.restype = ctypes.c_int
+    x11.XFree.argtypes = [ctypes.c_void_p]
+    x11.XFree.restype = ctypes.c_int
+    x11.XGetTransientForHint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
+    x11.XGetTransientForHint.restype = ctypes.c_int
+    x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x11.XInternAtom.restype = ctypes.c_ulong
+    x11.XGetWindowProperty.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+        ctypes.c_long, ctypes.c_long, ctypes.c_int, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    x11.XGetWindowProperty.restype = ctypes.c_int
+    x11.XMoveResizeWindow.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint,
+    ]
+    x11.XMoveResizeWindow.restype = ctypes.c_int
+    x11.XFlush.argtypes = [ctypes.c_void_p]
+    x11.XFlush.restype = ctypes.c_int
+    x11.XSetErrorHandler(_X11_IGNORE_ERR)
+    return x11
+
+
+def _auto_screen_size(x11):
+    """Compute an automatic initial Xephyr size adapted to the host desktop."""
+    default_w, default_h = 1180, 740
+    if x11 is None:
+        return f'{default_w}x{default_h}'
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        return f'{default_w}x{default_h}'
+    try:
+        scr = x11.XDefaultScreen(dpy)
+        dw = x11.XDisplayWidth(dpy, scr)
+        dh = x11.XDisplayHeight(dpy, scr)
+        if dw <= 0 or dh <= 0:
+            return f'{default_w}x{default_h}'
+        max_w = max(640, min(1600, dw - 48))
+        max_h = max(480, min(960, dh - 88))
+        w = max(640, min(max_w, int(dw * 0.82)))
+        h = max(480, min(max_h, int(dh * 0.82)))
+        return f'{w}x{h}'
+    finally:
+        x11.XCloseDisplay(dpy)
+
+
+class _PrivateDisplayFit:
+    """Connects exclusively to the private Xephyr display and fits the main window."""
+
+    def __init__(self, x11, display, cookie):
+        self.x11 = x11
+        self.dpy = None
+        self.root = 0
+        self.main_win = 0
+        self._last_fit = None
+        self._fit_attempts = 0
+        self._wm_type_atom = 0
+        self._secondary_atoms = set()
+        if x11 is None:
+            return
+        prev_auth = os.environ.get('XAUTHORITY')
+        os.environ['XAUTHORITY'] = str(cookie)
+        try:
+            self.dpy = x11.XOpenDisplay((':' + display).encode('ascii'))
+        finally:
+            if prev_auth is None:
+                os.environ.pop('XAUTHORITY', None)
+            else:
+                os.environ['XAUTHORITY'] = prev_auth
+        if not self.dpy:
+            return
+        self.root = x11.XDefaultRootWindow(self.dpy)
+        x11.XSelectInput(self.dpy, self.root, _X11_STRUCTURE_MASK | _X11_SUBSTRUCTURE_MASK)
+        self._wm_type_atom = x11.XInternAtom(self.dpy, b'_NET_WM_WINDOW_TYPE', 0)
+        for name in _X11_SECONDARY_TYPES:
+            atom = x11.XInternAtom(self.dpy, name, 0)
+            if atom:
+                self._secondary_atoms.add(atom)
+        x11.XFlush(self.dpy)
+
+    def _is_secondary(self, win):
+        transient = ctypes.c_ulong(0)
+        if self.x11.XGetTransientForHint(self.dpy, win, ctypes.byref(transient)) and transient.value:
+            return True
+        if not self._wm_type_atom or not self._secondary_atoms:
+            return False
+        actual_type = ctypes.c_ulong(0)
+        actual_fmt = ctypes.c_int(0)
+        nitems = ctypes.c_ulong(0)
+        bytes_after = ctypes.c_ulong(0)
+        prop_ptr = ctypes.c_void_p(0)
+        rc = self.x11.XGetWindowProperty(
+            self.dpy, win, self._wm_type_atom, 0, 16, 0, _X11_ANY_PROPERTY_TYPE,
+            ctypes.byref(actual_type), ctypes.byref(actual_fmt),
+            ctypes.byref(nitems), ctypes.byref(bytes_after), ctypes.byref(prop_ptr),
+        )
+        if rc != 0 or not prop_ptr.value:
+            return False
+        try:
+            if actual_fmt.value == 32 and nitems.value > 0:
+                atoms = ctypes.cast(prop_ptr, ctypes.POINTER(ctypes.c_ulong))
+                for i in range(nitems.value):
+                    if atoms[i] in self._secondary_atoms:
+                        return True
+        finally:
+            self.x11.XFree(prop_ptr)
+        return False
+
+    def sync(self):
+        if not self.dpy:
+            return False
+        ev = (ctypes.c_long * 24)()
+        while self.x11.XPending(self.dpy) > 0:
+            self.x11.XNextEvent(self.dpy, ctypes.byref(ev))
+        root_attr = _XWindowAttributes()
+        if not self.x11.XGetWindowAttributes(self.dpy, self.root, ctypes.byref(root_attr)):
+            return False
+        rw, rh = root_attr.width, root_attr.height
+        if rw <= 0 or rh <= 0:
+            return False
+
+        r_ret = ctypes.c_ulong(0)
+        p_ret = ctypes.c_ulong(0)
+        children = ctypes.POINTER(ctypes.c_ulong)()
+        nchildren = ctypes.c_uint(0)
+        if not self.x11.XQueryTree(
+            self.dpy, self.root, ctypes.byref(r_ret), ctypes.byref(p_ret),
+            ctypes.byref(children), ctypes.byref(nchildren),
+        ):
+            return False
+        candidates = []
+        try:
+            for i in range(nchildren.value):
+                win = children[i]
+                attr = _XWindowAttributes()
+                if not self.x11.XGetWindowAttributes(self.dpy, win, ctypes.byref(attr)):
+                    continue
+                if attr.map_state != _X11_IS_VIEWABLE or attr.override_redirect:
+                    continue
+                if self._is_secondary(win):
+                    continue
+                candidates.append((win, attr))
+        finally:
+            if children:
+                self.x11.XFree(children)
+
+        if not candidates:
+            self.main_win = 0
+            return False
+
+        chosen = None
+        for win, attr in candidates:
+            if win == self.main_win:
+                chosen = (win, attr)
+                break
+        if chosen is None:
+            chosen = max(candidates, key=lambda pair: pair[1].width * pair[1].height)
+            self.main_win = chosen[0]
+            self._last_fit = None
+            self._fit_attempts = 0
+
+        win, attr = chosen
+        fit_key = (win, rw, rh)
+        if attr.x != 0 or attr.y != 0 or attr.width != rw or attr.height != rh:
+            if self._last_fit != fit_key:
+                self._last_fit = fit_key
+                self._fit_attempts = 0
+            if self._fit_attempts < 3:
+                self.x11.XMoveResizeWindow(self.dpy, win, 0, 0, rw, rh)
+                self.x11.XFlush(self.dpy)
+                self._fit_attempts += 1
+        else:
+            self._last_fit = fit_key
+        return True
+
+    def close(self):
+        if self.dpy:
+            self.x11.XCloseDisplay(self.dpy)
+            self.dpy = None
+
 
 @dataclass(frozen=True)
 class Target:
@@ -223,16 +486,21 @@ def filtered_command(args, endpoint, custom_exe=None):
         '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'] + ([custom_exe] if custom_exe else [])
 
 
-def run(raw_arg):
+def run(raw_arg, on_display=None):
     allow = os.environ.get('ANTYX_ALLOW', '')
     gateway_env = {'ANTYX_ALLOW': allow}
     if 'ANTYX_SOCKS5' in os.environ:
         if not allow or not os.environ['ANTYX_SOCKS5']:
             return 69
         gateway_env['ANTYX_SOCKS5'] = os.environ['ANTYX_SOCKS5']
-    size = os.environ.get('ANTYX_SCREEN', '1024x700')
-    if size not in ('1024x700', '1280x800', '1600x900'):
-        return 69
+    x11 = _load_libx11()
+    raw_screen = os.environ.get('ANTYX_SCREEN', '')
+    if raw_screen:
+        if raw_screen not in ('1024x700', '1280x800', '1600x900'):
+            return 69
+        size = raw_screen
+    else:
+        size = _auto_screen_size(x11)
     custom = os.environ.get('ANTYX_PROXY_APP', '')
     if custom and (not allow or not custom.startswith('/') or custom != raw_arg
                    or custom == '/usr/lib/firefox/firefox'):
@@ -255,7 +523,7 @@ def run(raw_arg):
             os.chmod(tmp, 0o700)
             cookie = Path(tmp) / 'auth'
             auth_file(cookie)
-            server = client = gateway = None
+            server = client = gateway = fit = None
             try:
                 if allow:
                     if stat.S_ISFIFO(os.fstat(1).st_mode):
@@ -271,10 +539,11 @@ def run(raw_arg):
                         return 69
                     os.set_blocking(gateway.stdout.fileno(), False)
                     pending = b''
+                title = target.label + (' — isolé (filtré)' if allow else ' — isolé')
                 server = sp.Popen(['/usr/bin/Xephyr', '-displayfd', '1', '-auth', str(cookie),
                                    '-screen', size, '-resizeable', '-nolisten', 'tcp', '-noreset',
                                    '-no-host-grab', '-extension', 'MIT-SHM',
-                                   '-title', 'Antyx — ' + target.label + (' (filtré)' if allow else ' (hors ligne)')],
+                                   '-title', title],
                                   env=host, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL,
                                   close_fds=True, preexec_fn=child_guard)
                 until = time.monotonic() + 8
@@ -287,6 +556,7 @@ def run(raw_arg):
                 sock = Path('/tmp/.X11-unix/X' + display)
                 if not sock.is_socket() or sock.stat().st_uid != os.getuid():
                     return 69
+                fit = _PrivateDisplayFit(x11, display, cookie)
                 pass_fds = (target_fd,) if target_fd is not None else ()
                 args = command(target, display, cookie, target_fd=target_fd)
                 if gateway:
@@ -303,6 +573,8 @@ def run(raw_arg):
                 if target_fd is not None:
                     os.close(target_fd)
                     target_fd = None
+                if on_display is not None:
+                    on_display(display, cookie)
                 ready = False
                 while not stopping and server.poll() is None and client.poll() is None:
                     if gateway:
@@ -319,7 +591,11 @@ def run(raw_arg):
                                 if not record.startswith(b'EVENT ') or len(record) > 512:
                                     return 69
                                 print(record.decode('ascii'), flush=True)
-                    if not ready:
+                    if fit and fit.dpy:
+                        if fit.sync() and not ready:
+                            ready = True
+                            print('READY', flush=True)
+                    elif not ready:
                         if time.monotonic() >= until:
                             return 69
                         listing = sp.run(['/usr/bin/xwininfo', '-root', '-tree'],
@@ -339,13 +615,17 @@ def run(raw_arg):
                                 ready = True
                                 print('READY', flush=True)
                                 break
-                    time.sleep(.1)
+                    if not ready and time.monotonic() >= until:
+                        return 69
+                    time.sleep(.08)
                 if stopping:
                     return 0
                 if not ready or server.poll() is not None:
                     return 69
                 return 0 if client.returncode == 0 else 69
             finally:
+                if fit is not None:
+                    fit.close()
                 stop(gateway)
                 stop(client)
                 stop(server)

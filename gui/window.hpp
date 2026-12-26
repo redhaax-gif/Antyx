@@ -5,6 +5,7 @@
 
 #include "app_launcher.hpp"
 #include "diagnostic.hpp"
+#include "privacy_dialog.hpp"
 #include "sandboxie_diag.hpp"
 #if defined(Q_OS_WIN)
 #include "sandboxie_launch.hpp"
@@ -41,6 +42,10 @@ protected:
             appDialog_->stopAndCleanupSync();
             appDialog_->close();
         }
+        if (privacyDialog_) {
+            privacyDialog_->stopSync();
+            privacyDialog_->close();
+        }
 #if defined(Q_OS_WIN)
         if (auto* sbieDlg = findChild<QDialog*>(QStringLiteral("sandboxieLauncher"))) {
             sbieDlg->close();
@@ -60,8 +65,9 @@ private:
     QLabel *detailTitle_ = nullptr, *detailType_ = nullptr, *detailState_ = nullptr;
     QLabel *detailNet_ = nullptr, *detailInfo_ = nullptr, *statusSummary_ = nullptr;
     QAction *launchBoxAct_ = nullptr, *refreshAct_ = nullptr;
-    QAction *isolationCheckAct_ = nullptr, *sandboxieStatusAct_ = nullptr;
+    QAction *isolationCheckAct_ = nullptr, *privacyCheckAct_ = nullptr, *sandboxieStatusAct_ = nullptr;
     AppLauncherDialog* appDialog_ = nullptr;
+    PrivacyCheckDialog* privacyDialog_ = nullptr;
     QIcon cubeIcon_, winIcon_, greenDot_, grayDot_;
     LinuxIsolationDiagnostic diag_{this};
     QString liveAppId_;
@@ -172,6 +178,11 @@ private:
         refreshAct_ = mkAct("refreshState", QStringLiteral("Actualiser"),
             QStringLiteral("Actualiser l'état réel détecté sur la machine."), true);
         isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
+        privacyCheckAct_ = mkAct("privacyCheck", QStringLiteral("Tester la confidentialité"),
+            linuxDiagAvail
+                ? QStringLiteral("Exécuter le contrôle local hors ligne de confidentialité Firefox (et option BrowserLeaks).")
+                : QStringLiteral("Disponible uniquement sous Linux."),
+            linuxDiagAvail);
         sandboxieStatusAct_ = mkAct("sandboxieStatus", QStringLiteral("Diagnostic Sandboxie"), sbieTip, winDiagAvail);
 
         menuBar()->addMenu(QStringLiteral("Fichier"))->addAction(QStringLiteral("Quitter"), this, &QWidget::close);
@@ -181,6 +192,7 @@ private:
         toolsMenu->addAction(launchBoxAct_);
         toolsMenu->addSeparator();
         toolsMenu->addAction(isolationCheckAct_);
+        toolsMenu->addAction(privacyCheckAct_);
         toolsMenu->addAction(sandboxieStatusAct_);
         toolsMenu->addSeparator();
         toolsMenu->addAction(QStringLiteral("Effacer le journal"), this, [this] { journal_->clear(); });
@@ -313,13 +325,17 @@ private:
         search_->setObjectName(QStringLiteral("search"));
         search_->setPlaceholderText(QStringLiteral("Filtrer l'état…"));
         search_->setClearButtonEnabled(true);
-        auto* diagBtn = new QPushButton(QStringLiteral("Tester l’isolation Linux"), activityPage);
+        auto* diagBtn = new QPushButton(QStringLiteral("Tester l’isolation"), activityPage);
         diagBtn->setObjectName(QStringLiteral("runDiagBtn"));
         connect(diagBtn, &QPushButton::clicked, this, [this] { isolationCheckAct_->trigger(); });
+        auto* privBtn = new QPushButton(QStringLiteral("Tester la confidentialité"), activityPage);
+        privBtn->setObjectName(QStringLiteral("runPrivacyBtn"));
+        connect(privBtn, &QPushButton::clicked, this, [this] { privacyCheckAct_->trigger(); });
         auto* refBtn = new QPushButton(QStringLiteral("Actualiser"), activityPage);
         connect(refBtn, &QPushButton::clicked, this, [this] { refreshRealState(); });
         actTop->addWidget(search_, 1);
         actTop->addWidget(diagBtn);
+        actTop->addWidget(privBtn);
         actTop->addWidget(refBtn);
         actLayout->addLayout(actTop);
 
@@ -557,6 +573,21 @@ private:
             if (tabs_) tabs_->setCurrentWidget(journal_);
             journal_->appendPlainText(antyx::querySandboxieReadOnlyStatus());
             refreshRealState();
+        });
+
+        connect(privacyCheckAct_, &QAction::triggered, this, [this] {
+#if defined(Q_OS_LINUX)
+            if (!privacyDialog_) {
+                privacyDialog_ = new PrivacyCheckDialog(this, [this] {
+                    return liveSessionState_ == QStringLiteral("running")
+                        || liveSessionState_ == QStringLiteral("starting");
+                });
+            }
+            privacyDialog_->show();
+            privacyDialog_->raise();
+            privacyDialog_->activateWindow();
+            privacyDialog_->startLocalScan();
+#endif
         });
 
         connect(isolationCheckAct_, &QAction::triggered, this, [this] {

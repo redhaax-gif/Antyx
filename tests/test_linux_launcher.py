@@ -1,5 +1,6 @@
 """Tests unitaires et réels (Xvfb) du lanceur Linux tools/launcher.py."""
 from contextlib import ExitStack
+import ctypes
 import importlib.util
 import os
 from pathlib import Path
@@ -295,6 +296,82 @@ class LinuxLauncherLiveXvfbTests(unittest.TestCase):
             rc, out, _ = self._run_under_xvfb([str(custom_elf)], expect_ready=True)
             self.assertIn(b'READY', out)
             self.assertEqual(rc, 0)
+
+    def test_private_display_fit_and_secondary_preserved(self):
+        launcher = load_launcher()
+        if not os.environ.get('DISPLAY'):
+            self.skipTest('DISPLAY requis pour le test Xephyr')
+        x11 = launcher._load_libx11()
+        self.assertIsNotNone(x11)
+        auto_sz = launcher._auto_screen_size(x11)
+        w_s, h_s = auto_sz.split('x')
+        self.assertTrue(w_s.isdecimal() and h_s.isdecimal())
+        self.assertGreaterEqual(int(w_s), 640)
+        self.assertGreaterEqual(int(h_s), 480)
+
+        x11.XCreateSimpleWindow.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+            ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_ulong,
+        ]
+        x11.XCreateSimpleWindow.restype = ctypes.c_ulong
+        x11.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XMapWindow.restype = ctypes.c_int
+        x11.XSetTransientForHint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        x11.XSetTransientForHint.restype = ctypes.c_int
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XSync.restype = ctypes.c_int
+
+        with tempfile.TemporaryDirectory(prefix='antyx-fit-', dir='/tmp') as tmp:
+            cookie = Path(tmp) / 'auth'
+            launcher.auth_file(cookie)
+            xephyr = sp.Popen(
+                ['/usr/bin/Xephyr', '-displayfd', '1', '-auth', str(cookie),
+                 '-screen', '800x520', '-resizeable', '-nolisten', 'tcp',
+                 '-noreset', '-no-host-grab', '-extension', 'MIT-SHM'],
+                stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL,
+            )
+            fit = None
+            client_dpy = None
+            try:
+                self.assertTrue(select.select([xephyr.stdout], [], [], 6)[0])
+                disp = xephyr.stdout.readline(12).strip().decode('ascii')
+                self.assertTrue(disp.isdecimal())
+                fit = launcher._PrivateDisplayFit(x11, disp, cookie)
+                self.assertIsNotNone(fit.dpy)
+
+                prev_auth = os.environ.get('XAUTHORITY')
+                os.environ['XAUTHORITY'] = str(cookie)
+                try:
+                    client_dpy = x11.XOpenDisplay((':' + disp).encode('ascii'))
+                finally:
+                    if prev_auth is None:
+                        os.environ.pop('XAUTHORITY', None)
+                    else:
+                        os.environ['XAUTHORITY'] = prev_auth
+                self.assertTrue(client_dpy)
+                root = x11.XDefaultRootWindow(client_dpy)
+                main_win = x11.XCreateSimpleWindow(client_dpy, root, 40, 30, 200, 150, 0, 0, 0)
+                dlg_win = x11.XCreateSimpleWindow(client_dpy, root, 100, 100, 240, 140, 0, 0, 0)
+                x11.XSetTransientForHint(client_dpy, dlg_win, main_win)
+                x11.XMapWindow(client_dpy, main_win)
+                x11.XMapWindow(client_dpy, dlg_win)
+                x11.XSync(client_dpy, 0)
+
+                self.assertTrue(fit.sync())
+                x11.XSync(client_dpy, 0)
+                main_attr = launcher._XWindowAttributes()
+                dlg_attr = launcher._XWindowAttributes()
+                self.assertTrue(x11.XGetWindowAttributes(client_dpy, main_win, ctypes.byref(main_attr)))
+                self.assertTrue(x11.XGetWindowAttributes(client_dpy, dlg_win, ctypes.byref(dlg_attr)))
+                self.assertEqual((main_attr.x, main_attr.y, main_attr.width, main_attr.height), (0, 0, 800, 520))
+                self.assertEqual((dlg_attr.x, dlg_attr.y, dlg_attr.width, dlg_attr.height), (100, 100, 240, 140))
+            finally:
+                if client_dpy:
+                    x11.XCloseDisplay(client_dpy)
+                if fit is not None:
+                    fit.close()
+                launcher.stop(xephyr)
+                xephyr.stdout.close()
 
 
 if __name__ == '__main__':

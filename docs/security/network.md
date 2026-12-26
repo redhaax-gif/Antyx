@@ -10,16 +10,18 @@ associe les destinations à des actions ordonnées. Son [interface](https://www.
 permet de rapprocher les décisions de la consommation réseau.
 
 Antyx réunit les règles et les observations dans la page **Lancer** intégrée
-(sans aucun utilitaire X11 de démonstration visible). La règle par défaut refuse
-les connexions. La seule exception disponible sur Mint associe une session
-Firefox natif ou un exécutable sélectionné via **Parcourir…** à une liste exacte
-de noms (1 à 16). Le journal et les courbes ne s’affichent qu’en session filtrée
-active. Il n’existe aucun chemin de sortie directe en cas d’échec du relais.
-Le journal garde au plus 64 lignes de domaines. Pour un domaine, on voit la
-dernière décision et les volumes cumulés. Le compteur de noms bloqués est plafonné
-à 256. Les octets correspondent aux données du tunnel, sans les en-têtes réseau
-ni les résolutions DNS. Une demande rejetée avant le relais ou une tentative
-directe dans la boîte ne figure pas nécessairement dans le journal.
+(sans aucun utilitaire X11 de démonstration visible, ni sélecteur manuel de
+taille d’écran : l’écran privé Xephyr est dimensionné automatiquement et reste
+redimensionnable). La règle par défaut refuse les connexions. La seule exception
+disponible sur Mint associe une session Firefox natif ou un exécutable
+sélectionné via **Parcourir…** à une liste exacte de noms (1 à 16). Le journal
+et les courbes ne s’affichent qu’en session filtrée active. Il n’existe aucun
+chemin de sortie directe en cas d’échec du relais. Le journal garde au plus
+64 lignes de domaines. Pour un domaine, on voit la dernière décision et les
+volumes cumulés. Le compteur de noms bloqués est plafonné à 256. Les octets
+correspondent aux données du tunnel, sans les en-têtes réseau ni les résolutions
+DNS. Une demande rejetée avant le relais ou une tentative directe dans la boîte
+ne figure pas nécessairement dans le journal.
 
 ## Frontières de confiance
 
@@ -61,16 +63,42 @@ directe dans la boîte ne figure pas nécessairement dans le journal.
   passerelle provoque l’arrêt de la boîte. Le contrôle des processus est distinct
   du blocage réseau, assuré par la séparation du réseau et la fermeture du relais.
 
+## Contrôle de confidentialité et vérification BrowserLeaks
+
+- **Contrôle local hors ligne (`tools/privacy_check.py`, `gui/privacy_dialog.hpp`)** :
+  accessible depuis le bouton **Tester confidentialité** (à côté de **Tester
+  l’isolation**), il démarre automatiquement une vraie session Firefox natif
+  entièrement hors ligne (Bubblewrap + Xephyr privé, profil durci sans proxy ni
+  socket hôte) sur une page HTML locale montée en lecture seule. Il exécute
+  **10 contrôles JS réels** et affiche un score `Protections Firefox : X/Y`
+  (aucune valeur d’empreinte remontée, aucune donnée enregistrée). **Limites** :
+  ne garantit pas l’anonymat absolu ; le signal GPC est déclaratif ; une API
+  `sendBeacon` présente ne signifie pas qu’un envoi a lieu (le filtrage par
+  domaines reste déterminant).
+- **Vérification optionnelle BrowserLeaks (`tools/online_check.py`)** : lancée
+  uniquement après confirmation explicite de l’utilisateur (refusée si une
+  session Antyx est active). Elle parcourt les **24 pages** de `browserleaks.com`
+  et ses sous-domaines (`tls`, `tls10`–`tls13`, `quic.browserleaks.com`, ~2 min)
+  via la connexion directe du PC ou le proxy **SOCKS5** configuré (`ANTYX_SOCKS5`,
+  sans repli direct). Un second espace confiné hors ligne pilote la fenêtre
+  Firefox sur l’écran privé (`python3-tk` et `libxtst6` requis) : il faut
+  **éviter toute interaction avec l’écran d’audit** pendant le test (la fenêtre
+  Antyx est verrouillée jusqu’à l’arrêt). Seuls des verdicts fixes sont affichés,
+  sans faux succès si le parcours est incomplet.
+
 ## Reproduire les essais
 
-Depuis la racine, avec les dépendances Linux du README, g++, Xvfb et xauth installés,
-exécuter ces commandes. Les tests automatisés ne demandent pas de site public.
+Depuis la racine, avec les dépendances Linux du README (`g++`, `Xvfb`, `xauth` ;
+`python3-tk` et `libxtst6` pour BrowserLeaks), exécuter ces commandes. Les tests
+automatisés ne contactent aucun site public.
 
 ```sh
 python3 -I -B -W error tests/test_gateway.py -v
 python3 -I -B -W error tests/test_socks.py -v
 xvfb-run -a python3 -I -B -W error tests/test_filtered.py -v
 xvfb-run -a python3 -I -B -W error tests/test_privacy.py -v
+xvfb-run -a python3 -I -B -W error tests/test_privacy_check.py -v
+ANTYX_TEST_PRIVACY=1 xvfb-run -a build/test_window
 ANTYX_TEST_LAUNCH=1 xvfb-run -a build/test_launcher
 # Sur Mint avec le Firefox natif uniquement
 ANTYX_TEST_LAUNCH=1 ANTYX_TEST_FIREFOX=1 xvfb-run -a build/test_launcher
@@ -84,7 +112,9 @@ les refus et l’arrêt immédiat (`69`) sur chute ou erreur protocole. Le test
 d’intégration (`tests/test_filtered.py`) exerce le véritable relais et la boîte
 avec une sonde locale et un ELF personnalisé. Le test de confidentialité
 (`tests/test_privacy.py`) vérifie le durcissement du profil Firefox et la
-fermeture de session en cas de perte du proxy. L’essai Firefox facultatif
+fermeture de session en cas de perte du proxy. `tests/test_privacy_check.py` et
+`ANTYX_TEST_PRIVACY=1 build/test_window` valident le contrôle local hors ligne
+(10 contrôles sur Firefox natif, sans requête externe). L’essai Firefox facultatif
 vérifie l’ouverture, le verrouillage des règles et leur remise à zéro. Un essai
 manuel vers un site public révèle l’adresse IP de sortie (ou celle du proxy
 SOCKS5) et doit être effectué uniquement avec une destination autorisée.

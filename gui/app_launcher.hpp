@@ -197,22 +197,12 @@ public:
 
         auto* optRow = new QHBoxLayout();
         optRow->setSpacing(8);
-        auto* screenLbl = new QLabel(QStringLiteral("Écran :"), configCard);
-        screenLbl->setStyleSheet(QStringLiteral("color: #c8c2b4;"));
-        screenCombo_ = new QComboBox(configCard);
-        screenCombo_->setObjectName(QStringLiteral("appScreen"));
-        screenCombo_->addItem(QStringLiteral("1024 × 700"), QStringLiteral("1024x700"));
-        screenCombo_->addItem(QStringLiteral("1280 × 800"), QStringLiteral("1280x800"));
-        screenCombo_->addItem(QStringLiteral("1600 × 900"), QStringLiteral("1600x900"));
-
         auto* netLbl = new QLabel(QStringLiteral("Réseau :"), configCard);
         netLbl->setStyleSheet(QStringLiteral("color: #c8c2b4;"));
         netModeCombo_ = new QComboBox(configCard);
         netModeCombo_->setObjectName(QStringLiteral("appNetworkMode"));
         netModeCombo_->addItem(QStringLiteral("Réseau coupé"), QStringLiteral("offline"));
         netModeCombo_->addItem(QStringLiteral("Domaines HTTPS autorisés (443)"), QStringLiteral("allowlist"));
-        optRow->addWidget(screenLbl);
-        optRow->addWidget(screenCombo_);
         optRow->addWidget(netLbl);
         optRow->addWidget(netModeCombo_, 1);
         configCol->addLayout(optRow);
@@ -638,7 +628,6 @@ private:
     };
 
     QComboBox* appChoice_ = nullptr;
-    QComboBox* screenCombo_ = nullptr;
     QComboBox* route_ = nullptr;
     QLineEdit* proxy_ = nullptr;
     QComboBox* netModeCombo_ = nullptr;
@@ -789,7 +778,6 @@ private:
 
         appChoice_->setEnabled(hasChoice && !active_);
         browseBtn_->setEnabled(!active_);
-        screenCombo_->setEnabled(!active_);
         netModeCombo_->setEnabled(netCapable && !active_);
         const bool socks = allowMode && route_->currentData() == QStringLiteral("socks5");
         route_->setEnabled(!active_);
@@ -839,7 +827,6 @@ private:
 #else
         appChoice_->setEnabled(false);
         browseBtn_->setEnabled(false);
-        screenCombo_->setEnabled(false);
         netModeCombo_->setEnabled(false);
         allowBox_->setVisible(false);
         if (netPanel_) netPanel_->setVisible(false);
@@ -1063,15 +1050,6 @@ private:
             ? QString::fromLatin1(kFirefoxAppKey)
             : QString::fromLatin1(kCustomAppKey);
 
-        const QString screenVal = screenCombo_->currentData().toString();
-        if (screenVal != QStringLiteral("1024x700") &&
-            screenVal != QStringLiteral("1280x800") &&
-            screenVal != QStringLiteral("1600x900")) {
-            setStatus("error", QStringLiteral("Taille d'écran non autorisée."));
-            updateControls();
-            return;
-        }
-
         const bool useProxy = route_->currentData().toString() == QStringLiteral("socks5");
         if (useProxy && (proxy_->text().trimmed().isEmpty() ||
                          netModeCombo_->currentData().toString() != QStringLiteral("allowlist"))) {
@@ -1128,7 +1106,7 @@ private:
         if (useProxy) env.insert(QStringLiteral("ANTYX_SOCKS5"), proxy_->text().trimmed());
         env.remove(QStringLiteral("ANTYX_ALLOW"));
         env.remove(QStringLiteral("ANTYX_PROXY_APP"));
-        env.insert(QStringLiteral("ANTYX_SCREEN"), screenVal);
+        env.remove(QStringLiteral("ANTYX_SCREEN"));
         if (!allowDomains.isEmpty()) {
             env.insert(QStringLiteral("ANTYX_ALLOW"), allowDomains.join(QLatin1Char(',')));
             if (isCustomProxyTarget) {

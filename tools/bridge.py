@@ -73,6 +73,7 @@ def preferences(port=None):
         'permissions.default.camera': 2,
         'permissions.default.microphone': 2,
         'permissions.default.desktop-notification': 2,
+        'dom.webnotifications.enabled': False,
         'webgl.disabled': True, 'dom.webgpu.enabled': False,
         'dom.battery.enabled': False, 'device.sensors.enabled': False,
         'beacon.enabled': False,

@@ -10,8 +10,9 @@ Dans la page **Lancer** intégrée à l’interface principale, choisissez **Fir
 exécutable Linux natif (ELF) de confiance, par exemple `/usr/bin/xed` sur Mint.
 Aucun utilitaire X11 de démonstration (`xclock`, `xcalc`, `xeyes`, `xedit`) n’est
 affiché dans l’interface. Cliquez sur **Démarrer**. La fenêtre apparaît sur un
-écran X11 redimensionnable, hors ligne par défaut. Une seule session peut être
-active à la fois.
+écran privé Xephyr dimensionné automatiquement et redimensionnable (sans choix
+de taille manuel), hors ligne par défaut. Une seule session peut être active à
+la fois.
 
 Le binaire doit se trouver sous `/usr`, `/opt` ou dans votre dossier personnel.
 Hors de `/usr`, seul le fichier sélectionné est monté en lecture seule. Les
@@ -29,9 +30,10 @@ utilisent le bureau hôte. La boîte ne protège pas contre un hôte compromis.
 ### Autoriser des destinations sur Mint (et sortie SOCKS5 optionnelle)
 
 1. Dans la page **Lancer**, choisissez **Firefox (navigateur)** ou un exécutable
-   ELF via **Parcourir…**, puis la taille de l’écran. Antyx reconnaît le binaire
-   natif `/usr/lib/firefox/firefox` de Mint, y compris via `/usr/bin/firefox`.
-   Les éditions Snap et Flatpak ne sont pas couvertes.
+   ELF via **Parcourir…**. Antyx reconnaît le binaire natif
+   `/usr/lib/firefox/firefox` de Mint, y compris via `/usr/bin/firefox`.
+   L’écran privé Xephyr s’adapte automatiquement. Les éditions Snap et Flatpak
+   ne sont pas couvertes.
 2. Choisissez le mode réseau filtré et ajoutez le nom exact, par exemple
    `example.com`. Le préfixe `www.`, les sous-domaines et les sites tiers
    nécessitent chacun une autorisation distincte. La limite est de 16 noms.
@@ -61,8 +63,9 @@ ainsi que le [bilan d’observation BrowserLeaks](docs/security/browserleaks.md)
 
 Prérequis : session X11 locale, Python 3, Bubblewrap, Xephyr et xwininfo.
 Sous Mint, les paquets correspondants incluent `bubblewrap`, `xserver-xephyr`
-et `x11-utils`. Le lancement échoue si le confinement ou l’écran ne peut pas
-être créé. Aucun programme n’est relancé directement sur l’hôte.
+et `x11-utils`. Le test optionnel **BrowserLeaks** requiert en outre
+`python3-tk` et `libxtst6`. Le lancement échoue si le confinement ou l’écran ne
+peut pas être créé. Aucun programme n’est relancé directement sur l’hôte.
 
 L’interface n’affiche aucune simulation ni fausse donnée : elle reflète
 uniquement Firefox (s’il est installé), l’exécutable choisi via **Parcourir…**
@@ -96,22 +99,39 @@ Sous Linux, les tests internes de régression utilisent Bubblewrap et les utilit
 Pour compiler également le contrôle réseau en Rust 1.74+, ajoutez
 `-DANTYX_NETWORK_TEST=ON` à la commande de configuration CMake.
 
-### Vérifier l’isolation de la machine
+### Vérifier l’isolation et la confidentialité
 
-Sous Linux, ouvrez **Outils → Tester l’isolation Linux**. Le résultat apparaît
-dans le Journal. La commande exécute une sonde fixe avec Python 3 et Bubblewrap.
-Elle crée brièvement des fichiers témoins dans votre dossier personnel et dans
-`/tmp`, et deux récepteurs locaux sur `127.0.0.1`. Elle ne contacte aucun serveur
-externe. Les scripts sont intégrés à l’exécutable Qt.
+Sous Linux, deux contrôles dédiés sont accessibles dans **Journal et diagnostic**
+(boutons côte à côte) ainsi que dans le menu **Outils** :
 
-Un succès concerne les sept contrôles de cette sonde. Il ne valide pas les
-communications d’une application tierce quelconque. La commande est désactivée
-sous Windows. Les deux sondes restent utilisables depuis le terminal.
+- **Tester l’isolation** (`Outils → Tester l’isolation Linux`) : exécute une
+  sonde fixe (7 contrôles) avec Python 3 et Bubblewrap, sans serveur externe.
+  Un succès valide ces 7 canaux mais pas une application tierce quelconque.
+- **Tester la confidentialité** (`Outils → Tester la confidentialité`) : lance
+  automatiquement un contrôle local **entièrement hors ligne** sur le vrai
+  Firefox natif (`/usr/lib/firefox/firefox`) dans Bubblewrap + Xephyr avec le
+  profil durci (sans proxy ni socket hôte). Il évalue **10 contrôles JS réels**
+  (WebRTC, géolocalisation, WebGL, WebGPU, caméra/micro, GPC, fuseau UTC,
+  batterie, notifications, `sendBeacon`) et affiche une note
+  **`Protections Firefox : X/Y`** accompagnée de conseils. Les contrôles à revoir apparaissent en premier.
+  Tant qu’Antyx est ouvert, la fenêtre compare les résultats au dernier test local réussi.
+  Les résultats restent en mémoire et ne sont pas écrits sur disque.
+  **Limites** : aucune promesse d’anonymat absolu ; le signal GPC reste
+  déclaratif ; la disponibilité de l’API `sendBeacon` ne prouve aucun envoi
+  observé (limiter les domaines autorisés).
+- **Vérifier sur BrowserLeaks** (bouton optionnel dans le dialogue de
+  confidentialité) : après **accord explicite**, consulte les **24 pages** de
+  `browserleaks.com` (et sous-domaines `tls*`, `quic`, ~2 min) via la connexion
+  du PC ou le proxy **SOCKS5** configuré (sans repli direct). Refusé si une
+  session est déjà active ; **ne pas interagir avec l’écran d’audit** pendant le
+  parcours automatisé (l’interface Antyx est verrouillée). Requiert `python3-tk`
+  et `libxtst6`. Voir [docs/security/browserleaks.md](docs/security/browserleaks.md).
 
-Pour tester le parcours complet sur Linux après compilation :
+Pour tester les parcours complets sur Linux après compilation :
 
 ```sh
 ANTYX_TEST_LINUX=1 ctest --test-dir build -R '^window$' --output-on-failure
+ANTYX_TEST_PRIVACY=1 xvfb-run -a build/test_window
 ```
 
 ## Diagnostic en ligne de commande
@@ -203,3 +223,5 @@ Le test utilise une horloge fixe sur un affichage virtuel privé. Aucune fenêtr
 ne doit apparaître sur le bureau de l’utilisateur. Le test vérifie l’état
 de la fenêtre, la séparation du réseau et des témoins locaux, puis l’arrêt
 des processus. Un serveur X absent doit provoquer un refus explicite.
+
+![Résultat du test de confidentialité local](docs/privacy-score.png)
