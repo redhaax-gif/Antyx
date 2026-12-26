@@ -153,9 +153,66 @@ jobs:
           timeout 45s /usr/bin/python3 -I -B -W error tests/test_gateway.py -v
           timeout 45s xvfb-run -a /usr/bin/python3 -I -B -W error tests/test_filtered.py -v
           timeout 60s /usr/bin/python3 -I -B -W error tests/test_socks.py -v
+          timeout 90s /usr/bin/python3 -I -B -W error tests/test_failover.py -v
+          timeout 60s xvfb-run -a /usr/bin/python3 -I -B -W error tests/test_relay_session.py -v
           timeout 50s xvfb-run -a /usr/bin/python3 -I -B -W error tests/test_privacy.py -v
           timeout 55s xvfb-run -a /usr/bin/python3 -I -B tests/test_privacy_check.py -v
           timeout 100s xvfb-run -a /usr/bin/python3 -I -B tests/test_audit.py -v
           /usr/bin/python3 -I -B tests/test_baseline.py -v
           ANTYX_TEST_AUDIT=1 xvfb-run -a ctest --test-dir build -R "^window$" --output-on-failure --timeout 100
           /usr/bin/python3 -I -B tests/test_online_check.py -v
+      - name: Préparer et démarrer Antyx Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p Antyx dist
+          cp build/antyx LICENSE RELEASE.md Antyx/
+          tar -czf dist/Antyx-V0.1-linux-x86_64.tar.gz Antyx
+          tar -xzf dist/Antyx-V0.1-linux-x86_64.tar.gz -C "$RUNNER_TEMP"
+          QT_QPA_PLATFORM=offscreen timeout 10 "$RUNNER_TEMP/Antyx/antyx" --smoke-test
+      - name: Préparer et démarrer Antyx Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path Antyx,dist
+          Copy-Item build/Release/antyx.exe,LICENSE,RELEASE.md,docs/LGPL-3.txt,docs/Qt-NOTICE.txt Antyx
+          windeployqt --release --no-translations --no-compiler-runtime --no-system-d3d-compiler --no-opengl-sw Antyx/antyx.exe
+          if ($LASTEXITCODE) { throw "windeployqt" }
+          Compress-Archive Antyx dist/Antyx-V0.1-windows-x86_64.zip
+          Expand-Archive dist/Antyx-V0.1-windows-x86_64.zip -DestinationPath "$env:RUNNER_TEMP/probe"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          $app = Start-Process "$env:RUNNER_TEMP/probe/Antyx/antyx.exe" -ArgumentList '--smoke-test' -PassThru
+          if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw "Démarrage Windows impossible" }
+      - name: Conserver les archives de publication
+        if: github.event_name == 'push' && github.ref == 'refs/tags/V0.1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publier V0.1
+    needs: [linux, windows, isolation, qt]
+    if: github.event_name == 'push' && github.ref == 'refs/tags/V0.1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Vérifier les deux archives et publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum Antyx-V0.1-linux-x86_64.tar.gz Antyx-V0.1-windows-x86_64.zip > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create V0.1 --verify-tag --title "Antyx V0.1" --notes-file ../RELEASE.md Antyx-V0.1-* SHA256SUMS

@@ -272,6 +272,13 @@ int main(int argc, char **argv)
 
     // Vérification pure du parseur JSON et des verdicts BrowserLeaks (sans lancer de processus).
     {
+        PrivacyCheckDialog invalidRoute(nullptr, {}, {}, []() -> std::optional<QString> {
+            return std::nullopt;
+        });
+        auto *online = invalidRoute.findChild<QPushButton *>("privacyOnlineBtn");
+        VERIFIER(online, "Action de test externe absente");
+        online->click();
+        VERIFIER(invalidRoute.currentState() == "error", "Test externe non refusé sans route valide");
         QList<PrivacyCheckDialog::LocalCheck> parsed;
         VERIFIER(PrivacyCheckDialog::parseLocalJson(
                      R"({"checks":[{"name":"A","passed":true,"advice":"OK"},{"name":"B","passed":false,"advice":"Fix"}]})",

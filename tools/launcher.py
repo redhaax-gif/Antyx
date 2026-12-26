@@ -533,8 +533,13 @@ def run(raw_arg, on_display=None):
                         ['/usr/bin/python3', '-I', '-B', str(Path(__file__).with_name('gateway.py')),
                          str(endpoint)], env=gateway_env, stdin=sp.DEVNULL,
                         stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0, preexec_fn=child_guard)
-                    if (not select.select([gateway.stdout], [], [], 4)[0]
-                            or gateway.stdout.readline(32).strip() != b'LISTENING'
+                    # Allow bounded sequential probes without making cancellation wait for a dead relay.
+                    count = min(16, 1 + gateway_env.get('ANTYX_SOCKS5', '').count(','))
+                    until = time.monotonic() + (4 if count == 1 else 5 + 3 * count)
+                    while not select.select([gateway.stdout], [], [], 0.1)[0]:
+                        if stopping or gateway.poll() is not None or time.monotonic() >= until:
+                            return 69
+                    if (stopping or gateway.stdout.readline(32).strip() != b'LISTENING'
                             or not endpoint.is_socket()):
                         return 69
                     os.set_blocking(gateway.stdout.fileno(), False)

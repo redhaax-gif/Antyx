@@ -18,6 +18,7 @@ import threading
 import time
 
 MAX_ALLOW_DOMAINS = 16
+MAX_SOCKS5_RELAYS = 16
 MAX_CONCURRENT_CONNS = 32
 MAX_REQUEST_LINE = 1024
 MAX_HEADER_LINES = 32
@@ -138,6 +139,30 @@ def parse_socks5(raw: str):
     return host_raw, port
 
 
+def parse_socks5_list(raw: str) -> tuple:
+    """Parse optional ANTYX_SOCKS5 containing 1..16 unique IPv4:port endpoints separated by ','.
+    Returns () when empty. Rejects entire list if any entry is invalid, spaced, or duplicated.
+    """
+    if not isinstance(raw, str):
+        raise ValueError('ANTYX_SOCKS5 must be a string')
+    if raw == '':
+        return ()
+    parts = raw.split(',')
+    if len(parts) > MAX_SOCKS5_RELAYS:
+        raise ValueError('too many SOCKS5 relays')
+    relays = []
+    seen = set()
+    for part in parts:
+        if not part:
+            raise ValueError('empty SOCKS5 relay entry')
+        item = parse_socks5(part)
+        if item in seen:
+            raise ValueError('duplicate SOCKS5 relay entry')
+        seen.add(item)
+        relays.append(item)
+    return tuple(relays)
+
+
 class Socks5FatalError(OSError):
     """Transport, handshake, or protocol failure on the configured SOCKS5 proxy."""
 
@@ -158,13 +183,22 @@ async def _socks5_handshake_noauth(reader: asyncio.StreamReader, writer: asyncio
 
 
 async def socks5_probe(proxy_host: str, proxy_port: int, timeout: float = SOCKS5_PROBE_TIMEOUT) -> None:
+    """Strict absolute-timeout RFC 1928 no-auth probe (<= timeout seconds total)."""
     writer = None
-    try:
+
+    async def _do_probe():
+        nonlocal writer
+        deadline = time.monotonic() + timeout
+        rem = max(0.01, deadline - time.monotonic())
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(host=proxy_host, port=proxy_port, family=socket.AF_INET),
-            timeout=timeout,
+            timeout=rem,
         )
-        await _socks5_handshake_noauth(reader, writer, timeout)
+        rem = max(0.01, deadline - time.monotonic())
+        await _socks5_handshake_noauth(reader, writer, rem)
+
+    try:
+        await asyncio.wait_for(_do_probe(), timeout=timeout)
     except Socks5FatalError:
         raise
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
@@ -172,9 +206,11 @@ async def socks5_probe(proxy_host: str, proxy_port: int, timeout: float = SOCKS5
     finally:
         if writer is not None:
             try:
-                writer.close()
-                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
-            except (OSError, asyncio.TimeoutError):
+                if writer.transport is not None:
+                    writer.transport.abort()
+                else:
+                    writer.close()
+            except OSError:
                 pass
 
 
@@ -215,17 +251,33 @@ async def socks5_connect_domain(proxy_host: str, proxy_port: int, domain: str, p
     except (Socks5FatalError, Socks5ReplyError):
         if writer is not None:
             try:
-                writer.close()
+                if writer.transport is not None:
+                    writer.transport.abort()
+                else:
+                    writer.close()
             except OSError:
                 pass
         raise
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
         if writer is not None:
             try:
-                writer.close()
+                if writer.transport is not None:
+                    writer.transport.abort()
+                else:
+                    writer.close()
             except OSError:
                 pass
         raise Socks5FatalError('SOCKS5 transport error') from exc
+    except BaseException:
+        if writer is not None:
+            try:
+                if writer.transport is not None:
+                    writer.transport.abort()
+                else:
+                    writer.close()
+            except OSError:
+                pass
+        raise
 
 
 def sanitize_event_domain(raw: str) -> str:
@@ -305,7 +357,16 @@ class ConnectGateway:
         self._max_conns = max_conns
         self._header_timeout = header_timeout
         self._idle_timeout = idle_timeout
-        self._socks5 = socks5
+        if socks5 is None or socks5 == ():
+            self._relays = ()
+        elif (isinstance(socks5, tuple) and len(socks5) == 2
+              and isinstance(socks5[0], str) and isinstance(socks5[1], int)):
+            self._relays = (socks5,)
+        else:
+            self._relays = tuple(socks5)
+        self._relay_index = 0
+        self._relay_epoch = 0
+        self._switching = False
         self._socks5_probe_interval = socks5_probe_interval
         self._on_fatal = on_fatal
         self._active_conns = 0
@@ -316,6 +377,7 @@ class ConnectGateway:
         self._writers = set()
         self._flow_task = None
         self._socks5_task = None
+        self._failover_task = None
         self._closing = False
         self._fatal_triggered = False
 
@@ -365,24 +427,122 @@ class ConnectGateway:
         if self._on_fatal is not None:
             self._on_fatal()
 
+    def emit_relay_event(self, state: str, index_zero_based: int) -> None:
+        if len(self._relays) > 1:
+            self._emit(f'EVENT RELAY {state} {index_zero_based + 1} {len(self._relays)}')
+
+    async def _abort_client_sessions(self) -> None:
+        for w in list(self._writers):
+            try:
+                if w.transport is not None:
+                    w.transport.abort()
+                else:
+                    w.close()
+            except OSError:
+                pass
+        cur = asyncio.current_task()
+        to_cancel = [t for t in list(self._tasks) if t is not cur]
+        for t in to_cancel:
+            t.cancel()
+        if to_cancel:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*to_cancel, return_exceptions=True),
+                    timeout=0.6,
+                )
+            except asyncio.TimeoutError:
+                pass
+
+    def _on_failover_done(self, task: asyncio.Task) -> None:
+        if self._failover_task is task:
+            self._failover_task = None
+        if task.cancelled():
+            return
+        if task.exception() is not None:
+            self._trigger_fatal()
+
+    def _start_failover(self, failed_epoch: int) -> None:
+        if self._closing or self._switching or not self._relays:
+            return
+        if failed_epoch != self._relay_epoch:
+            return
+        failed_idx = self._relay_index
+        self._switching = True
+        self._relay_epoch += 1
+        self._failover_task = asyncio.create_task(self._run_failover(failed_idx))
+        self._failover_task.add_done_callback(self._on_failover_done)
+
+    async def _run_failover(self, failed_idx: int) -> None:
+        try:
+            # Cut all active tunnels and in-flight openings BEFORE switching.
+            await self._abort_client_sessions()
+            if self._closing:
+                return
+            total = len(self._relays)
+            if total <= 1:
+                self._trigger_fatal()
+                return
+            self.emit_relay_event('switching', failed_idx)
+            # Deterministic order with wrap-around, never retrying failed_idx in the same round.
+            for offset in range(1, total):
+                if self._closing:
+                    return
+                cand_idx = (failed_idx + offset) % total
+                host, port = self._relays[cand_idx]
+                try:
+                    await socks5_probe(host, port)
+                except Socks5FatalError:
+                    continue
+                if self._closing:
+                    return
+                self._relay_index = cand_idx
+                self._relay_epoch += 1
+                self._switching = False
+                self.emit_relay_event('active', cand_idx)
+                return
+            self.emit_relay_event('exhausted', failed_idx)
+            self._trigger_fatal()
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            self._trigger_fatal()
+        finally:
+            if self._failover_task is asyncio.current_task():
+                self._failover_task = None
+
     async def _socks5_watchdog(self) -> None:
         try:
-            while not self._closing and self._socks5 is not None:
+            while not self._closing and self._relays:
                 await asyncio.sleep(self._socks5_probe_interval)
                 if self._closing:
                     break
+                if self._switching:
+                    continue
+                epoch = self._relay_epoch
+                host, port = self._relays[self._relay_index]
                 try:
-                    await socks5_probe(self._socks5[0], self._socks5[1])
+                    await socks5_probe(host, port)
                 except Socks5FatalError:
-                    self._trigger_fatal()
-                    break
+                    self._start_failover(epoch)
         except asyncio.CancelledError:
             pass
 
     async def start(self, socket_path: str):
         # Mandatory SOCKS5 pre-check BEFORE binding/listening or emitting LISTENING.
-        if self._socks5 is not None:
-            await socks5_probe(self._socks5[0], self._socks5[1])
+        if self._relays:
+            selected = None
+            for idx, (host, port) in enumerate(self._relays):
+                try:
+                    await socks5_probe(host, port)
+                    selected = idx
+                    break
+                except Socks5FatalError:
+                    continue
+            if selected is None:
+                raise Socks5FatalError('all SOCKS5 relays failed startup pre-check')
+            self._relay_index = selected
+            self._relay_epoch = 0
+            self._switching = False
         path = Path(socket_path)
         if os.path.lexists(path):
             raise ValueError('socket path already exists')
@@ -396,19 +556,20 @@ class ConnectGateway:
         os.chmod(path, 0o600)
         self._closing = False
         self._flow_task = asyncio.create_task(self._flow_reporter())
-        if self._socks5 is not None:
+        if self._relays:
             self._socks5_task = asyncio.create_task(self._socks5_watchdog())
         self._emit('LISTENING')
+        if len(self._relays) > 1:
+            self.emit_relay_event('active', self._relay_index)
         return self._server
 
     async def close(self, socket_path: str = None):
         self._closing = True
         if self._server is not None:
             self._server.close()
-        if self._flow_task is not None:
-            self._flow_task.cancel()
-        if self._socks5_task is not None:
-            self._socks5_task.cancel()
+        for bg in (self._flow_task, self._socks5_task, self._failover_task):
+            if bg is not None:
+                bg.cancel()
         # Abort all active client/upstream transports BEFORE wait_closed() so Python 3.12+
         # Server.wait_closed() never blocks on open tunnels.
         for w in list(self._writers):
@@ -422,10 +583,9 @@ class ConnectGateway:
         for task in list(self._tasks):
             task.cancel()
         pending = list(self._tasks)
-        if self._flow_task is not None:
-            pending.append(self._flow_task)
-        if self._socks5_task is not None:
-            pending.append(self._socks5_task)
+        for bg in (self._flow_task, self._socks5_task, self._failover_task):
+            if bg is not None:
+                pending.append(bg)
         if pending:
             try:
                 await asyncio.wait_for(
@@ -436,6 +596,7 @@ class ConnectGateway:
                 pass
         self._flow_task = None
         self._socks5_task = None
+        self._failover_task = None
         if self._server is not None:
             try:
                 await asyncio.wait_for(self._server.wait_closed(), timeout=0.5)
@@ -496,7 +657,7 @@ class ConnectGateway:
         return method, authority
 
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
-        if self._closing or self._active_conns >= self._max_conns:
+        if self._closing or self._switching or self._active_conns >= self._max_conns:
             await self._send_http_error(writer, '503 Service Unavailable')
             writer.close()
             return
@@ -530,22 +691,34 @@ class ConnectGateway:
                 await self._send_http_error(writer, '403 Forbidden')
                 return
 
-            if self._socks5 is not None:
+            if self._relays:
+                if self._closing or self._switching:
+                    self.emit_event('DENY', domain, 0, 0)
+                    await self._send_http_error(writer, '503 Service Unavailable')
+                    return
+                epoch = self._relay_epoch
+                relay_host, relay_port = self._relays[self._relay_index]
                 # Mandatory SOCKS5 remote resolution via ATYP=DOMAINNAME: zero local DNS, zero fallback.
                 try:
                     up_reader, up_writer = await socks5_connect_domain(
-                        self._socks5[0], self._socks5[1], domain, port
+                        relay_host, relay_port, domain, port
                     )
                 except asyncio.CancelledError:
                     raise
                 except Socks5ReplyError:
+                    # Valid RFC 1928 target refusal: NEVER switch relay or retry direct.
                     self.emit_event('DENY', domain, 0, 0)
                     await self._send_http_error(writer, '502 Bad Gateway')
                     return
                 except Socks5FatalError:
+                    # Block new openings synchronously BEFORE any await.
+                    self._start_failover(epoch)
                     self.emit_event('DENY', domain, 0, 0)
                     await self._send_http_error(writer, '502 Bad Gateway')
-                    self._trigger_fatal()
+                    return
+                if self._closing or self._switching or self._relay_epoch != epoch:
+                    self.emit_event('DENY', domain, 0, 0)
+                    await self._send_http_error(writer, '503 Service Unavailable')
                     return
             else:
                 try:
@@ -706,7 +879,7 @@ def main(argv=None) -> int:
     _install_parent_death_signal(initial_ppid)
     try:
         allowlist = parse_allow(os.environ.get('ANTYX_ALLOW', ''))
-        socks5 = parse_socks5(os.environ.get('ANTYX_SOCKS5', ''))
+        socks5 = parse_socks5_list(os.environ.get('ANTYX_SOCKS5', ''))
     except ValueError:
         return 64
     loop = asyncio.new_event_loop()

@@ -74,3 +74,9 @@ noyau, des informations de `/proc`, les bibliothèques et les polices sous
 ne garantissent ni l’anonymat ni la résistance à un programme malveillant.
 La fermeture de la boîte ne garantit pas l’effacement sécurisé sur le système
 hôte. Les propriétés de ce lanceur ne s’appliquent pas aux boîtes Sandboxie.
+
+## Sortie SOCKS5 sous Linux
+
+Le fichier de relais et les réponses SOCKS5 sont des entrées non fiables. Les relais sont choisis par l’utilisateur, sans authentification ni chiffrement du protocole SOCKS5. Un relais connaît l’adresse de son client, la destination demandée et les volumes. Il peut mentir sur sa disponibilité ou sur sa résolution DNS. Le chiffrement et la validation du certificat de destination restent à la charge de l’application. Une sonde de négociation ne teste pas le trajet de bout en bout.
+
+La passerelle hôte reçoit la liste par environnement. La boîte ne reçoit que son point de communication local. Les processus privilégiés ou du même utilisateur sur l’hôte peuvent accéder à des métadonnées sensibles. Le changement de relais ne réinitialise pas les cookies ni l’identité de session. Les destinations peuvent corréler deux adresses de sortie. Le coupe-circuit agit à la détection de la panne, sans annuler les données déjà transmises.

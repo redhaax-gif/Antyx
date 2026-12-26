@@ -62,3 +62,11 @@ Principes non négociables :
 - Linux : lanceur graphique Xephyr/Bubblewrap, tests internes de traitement de texte hors ligne, diagnostic 7 contrôles et vérification du réseau par sonde Rust.
 - Windows : lanceur Sandboxie (boîte existante, réglages VPN RAS, ouverture Sandboxie-Plus) et diagnostic en lecture seule des composants `SbieSvc` / `SbieDrv`.
 - Reste à réaliser : intégration plus poussée du moteur Windows, profils applicatifs avancés et routage VPN/DNS dédié sous Linux. La boîte hors ligne Linux ne fournit aucune connexion VPN.
+
+## V0.1 · Continuité SOCKS5 sous Linux
+
+Une session peut utiliser une sortie unique ou une liste de secours ordonnée. L’utilisateur choisit les relais autorisés dans un fichier texte local, une IPv4:port par ligne, sans identifiants. Maximum 16, refus global des doublons et entrées invalides. Rien n’est mémorisé au-delà de la session.
+
+1. Tester localement la sélection au départ et la défaillance en cours de session. Suspendre les ouvertures, fermer les flux de l’ancienne sortie, vérifier la suivante, ne jamais rejouer les données. Épuisement de la liste ou panne de la passerelle implique arrêt de la session. Pas de DNS hôte.
+2. Intégrer le sélecteur au profil strict, afficher le rang et les transitions sans enregistrer d’adresse. Tester import et remise à zéro dans test_launcher.
+3. Vérifier la négociation du relais fourni séparément, les pannes avec des témoins locaux et les tests Linux et Windows. Publier V0.1 seulement après validation du commit. Le changement de relais ne conserve pas les connexions TCP et peut changer l’adresse de sortie.

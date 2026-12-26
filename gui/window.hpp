@@ -610,7 +610,10 @@ private:
                         return liveSessionState_ == QStringLiteral("running")
                             || liveSessionState_ == QStringLiteral("starting");
                     },
-                    [this] { auditCenterAct_->trigger(); });
+                    [this] { auditCenterAct_->trigger(); },
+                    [this]() -> std::optional<QString> {
+                        return appDialog_ ? appDialog_->selectedAuditRoute() : std::nullopt;
+                    });
             }
             privacyDialog_->show();
             privacyDialog_->raise();

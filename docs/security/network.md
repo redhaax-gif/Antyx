@@ -42,13 +42,16 @@ ne figure pas nécessairement dans le journal.
   validée ; les requêtes DNS et l’adresse IP publique de l’hôte restent alors
   visibles.
 - **Sortie optionnelle SOCKS5 sans authentification (`ANTYX_SOCKS5`)** : accepte
-  uniquement une adresse `IPv4:port` numérique **publique ou loopback** (aucun
+  de 1 à 16 adresses `IPv4:port` numériques **publiques ou loopback**, séparées par une virgule (aucun
   identifiant, aucun nom d’hôte). La résolution est obligatoirement déléguée au
   proxy SOCKS5 via `ATYP` domaine : aucun DNS local et aucun repli direct ne sont
   effectués. Un précontrôle valide la négociation SOCKS5 avant `LISTENING`, puis
   une sonde périodique (~2 s) surveille la disponibilité du proxy ; en cas de
   perte ou d’erreur transport/protocole, la passerelle ferme tous les tunnels et
-  quitte immédiatement avec le code `69`. **Limites** : un proxy SOCKS5 fiable
+  refuse les ouvertures pendant la bascule. Chaque relais suivant dispose de 3 secondes
+  pour la négociation de contrôle. Aucun flux interrompu n’est rejoué. Une réponse
+  SOCKS5 valide refusant la destination ne déclenche pas de bascule. Sans relais
+  disponible, la passerelle quitte avec le code `69`. **Limites** : un proxy SOCKS5 fiable
   est requis, la détection d’une coupure par sonde périodique n’est pas
   instantanée et Antyx ne fournit **pas de VPN natif**.
 - Le contrôle porte sur la destination du tunnel. Les certificats et le chiffrement
@@ -118,3 +121,8 @@ fermeture de session en cas de perte du proxy. `tests/test_privacy_check.py` et
 vérifie l’ouverture, le verrouillage des règles et leur remise à zéro. Un essai
 manuel vers un site public révèle l’adresse IP de sortie (ou celle du proxy
 SOCKS5) et doit être effectué uniquement avec une destination autorisée.
+
+
+### Relève des proxys
+
+`tests/test_failover.py` vérifie le changement de relais sous charge, le retour en début de liste et le refus d’une destination. `tests/test_relay_session.py` teste le lanceur graphique sur un affichage privé face à une panne, une annulation et une liste invalide. Les deux utilisent la boucle locale uniquement.

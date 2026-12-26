@@ -31,6 +31,9 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
+
+#include "proxy_list.hpp"
 
 #if defined(Q_OS_LINUX)
 #include <pwd.h>
@@ -151,10 +154,11 @@ public:
         setWindowTitle(QStringLiteral("Lancer en boîte — Antyx"));
         setModal(false);
         resize(560, 340);
-        setMinimumSize(500, 270);
+        setMinimumWidth(500);
         setMaximumHeight(QWIDGETSIZE_MAX);
 
         auto* root = new QVBoxLayout(this);
+        root->setSizeConstraint(QLayout::SetMinimumSize);
         root->setContentsMargins(16, 14, 16, 14);
         root->setSpacing(10);
 
@@ -223,6 +227,7 @@ public:
         allowCol->setSpacing(6);
 
         auto* routeRow = new QHBoxLayout();
+        routeRow->setSpacing(6);
         routeRow->addWidget(new QLabel(QStringLiteral("Sortie"), allowBox_));
         route_ = new QComboBox(allowBox_);
         route_->setObjectName("appRoute");
@@ -232,11 +237,40 @@ public:
         proxy_ = new QLineEdit(allowBox_);
         proxy_->setObjectName("appProxy");
         proxy_->setPlaceholderText(QStringLiteral("IPv4:port • sans identifiants"));
-        proxy_->setMaxLength(21);
+        proxy_->setMaxLength(128);
         routeRow->addWidget(proxy_, 1);
+        proxyImportBtn_ = new QPushButton(QStringLiteral("Importer une liste…"), allowBox_);
+        proxyImportBtn_->setObjectName(QStringLiteral("appProxyImport"));
+        proxyImportBtn_->setToolTip(QStringLiteral("Importer un fichier texte local (max 8 Kio, 1 à 16 IPv4:port)."));
+        routeRow->addWidget(proxyImportBtn_);
+        proxyClearBtn_ = new QPushButton(QStringLiteral("Effacer"), allowBox_);
+        proxyClearBtn_->setObjectName(QStringLiteral("appProxyClear"));
+        proxyClearBtn_->setToolTip(QStringLiteral("Effacer la liste importée et revenir à la saisie manuelle."));
+        routeRow->addWidget(proxyClearBtn_);
         allowCol->addLayout(routeRow);
+
+        proxyListInfo_ = new QLabel(allowBox_);
+        proxyListInfo_->setObjectName(QStringLiteral("appProxyListInfo"));
+        proxyListInfo_->setTextFormat(Qt::PlainText);
+        proxyListInfo_->setWordWrap(true);
+        proxyListInfo_->setStyleSheet(QStringLiteral("color: #efb16b; font-size: 12px;"));
+        proxyListInfo_->setVisible(false);
+        allowCol->addWidget(proxyListInfo_);
+
         connect(route_, &QComboBox::currentIndexChanged, this, [this](int) {
-            if (!active_) updateControls();
+            if (!active_) {
+                if (route_->currentData().toString() != QStringLiteral("socks5")) {
+                    clearImportedRelays();
+                }
+                updateControls();
+            }
+        });
+        connect(proxyImportBtn_, &QPushButton::clicked, this, [this] { browseProxyList(); });
+        connect(proxyClearBtn_, &QPushButton::clicked, this, [this] {
+            if (active_) return;
+            clearImportedRelays();
+            setStatus("idle", QStringLiteral("Liste de relais effacée — saisie manuelle rétablie."));
+            updateControls();
         });
 
         auto* domRow = new QHBoxLayout();
@@ -299,6 +333,14 @@ public:
         auto* logLbl = new QLabel(QStringLiteral("Activité réseau observée (par domaine)"), netPanel_);
         logLbl->setStyleSheet(QStringLiteral("color: #9fb0b4; font-size: 12px; font-weight: 600;"));
         netCol->addWidget(logLbl);
+
+        relayStatusLabel_ = new QLabel(netPanel_);
+        relayStatusLabel_->setObjectName(QStringLiteral("appRelayStatus"));
+        relayStatusLabel_->setTextFormat(Qt::PlainText);
+        relayStatusLabel_->setWordWrap(true);
+        relayStatusLabel_->setStyleSheet(QStringLiteral("color: #efb16b; font-size: 12px; font-weight: 600;"));
+        relayStatusLabel_->setVisible(false);
+        netCol->addWidget(relayStatusLabel_);
 
         netStatsLabel_ = new QLabel(netPanel_);
         netStatsLabel_->setObjectName(QStringLiteral("appNetStats"));
@@ -381,6 +423,7 @@ public:
         });
         connect(netModeCombo_, &QComboBox::currentIndexChanged, this, [this](int) {
             if (!active_) {
+                clearImportedRelays();
                 proxy_->clear();
                 allowList_->clear();
                 domainInput_->clear();
@@ -588,8 +631,48 @@ public:
         updateControls();
     }
 
+    bool importProxyList(const QString& filePath) {
+        if (active_) return false;
+        QStringList parsed;
+        QString errMsg;
+        if (!antyx::loadProxyListFile(filePath, parsed, errMsg)) {
+            clearImportedRelays();
+            proxy_->clear();
+            setStatus("error", errMsg);
+            updateControls();
+            return false;
+        }
+        importedRelays_ = parsed;
+        proxy_->clear();
+        setStatus("idle", QStringLiteral("%1 relais SOCKS5 importé(s) pour cette session uniquement.")
+            .arg(importedRelays_.size()));
+        updateControls();
+        return true;
+    }
+
+    int importedRelayCount() const { return importedRelays_.size(); }
+
+    std::optional<QString> selectedAuditRoute() const {
+        const bool useProxy = route_ && route_->currentData().toString() == QStringLiteral("socks5");
+        if (strictProfile() && !useProxy) {
+            return std::nullopt;
+        }
+        if (!useProxy) {
+            return QString();
+        }
+        if (!importedRelays_.isEmpty()) {
+            return importedRelays_.join(QLatin1Char(','));
+        }
+        const QString raw = proxy_ ? proxy_->text().trimmed() : QString();
+        QString canon;
+        if (raw.isEmpty() || !antyx::parseSingleSocks5Endpoint(raw, canon)) {
+            return std::nullopt;
+        }
+        return canon;
+    }
+
     bool handleLauncherEventLine(const QByteArray& line) {
-        const bool ok = parseNetworkEventLine(line);
+        const bool ok = parseRelayEventLine(line) || parseNetworkEventLine(line);
         if (ok) updateControls();
         return ok;
     }
@@ -616,6 +699,7 @@ protected:
 
 private:
     static constexpr int kStartTimeoutMs = 20000;
+    static constexpr int kStartTimeoutRelayListMs = 70000;
     static constexpr int kStopGraceMs = 4000;
     static constexpr int kMaxStdoutBuf = 16384;
 
@@ -629,6 +713,9 @@ private:
     QComboBox* appChoice_ = nullptr;
     QComboBox* route_ = nullptr;
     QLineEdit* proxy_ = nullptr;
+    QPushButton* proxyImportBtn_ = nullptr;
+    QPushButton* proxyClearBtn_ = nullptr;
+    QLabel* proxyListInfo_ = nullptr;
     QComboBox* netModeCombo_ = nullptr;
     QWidget* allowBox_ = nullptr;
     QLineEdit* domainInput_ = nullptr;
@@ -640,6 +727,7 @@ private:
     QLabel* privacyNote_ = nullptr;
     QLabel* netSummary_ = nullptr;
     QFrame* netPanel_ = nullptr;
+    QLabel* relayStatusLabel_ = nullptr;
     QLabel* netStatsLabel_ = nullptr;
     TrafficGraphWidget* netGraph_ = nullptr;
     QPlainTextEdit* netLog_ = nullptr;
@@ -653,11 +741,14 @@ private:
     bool stopping_ = false;
     bool ready_ = false;
     bool deniedCapReached_ = false;
+    bool relaySwitched_ = false;
     int activeAllowedCount_ = 0;
+    int relayActiveIdx_ = 0;
     quint64 allowedConnCount_ = 0;
     quint64 lastTotalSent_ = 0;
     quint64 lastTotalRecv_ = 0;
     QString activeAppKey_;
+    QStringList importedRelays_;
     StateCallback stateObserver_;
     QByteArray stdoutBuf_;
     QMap<QString, DomainStats> domainStats_;
@@ -715,7 +806,16 @@ private:
         return isFirefoxSelected() || isCustomElfSelected();
     }
 
+    void clearImportedRelays() {
+        importedRelays_.clear();
+        if (proxyListInfo_) {
+            proxyListInfo_->clear();
+            proxyListInfo_->setVisible(false);
+        }
+    }
+
     void clearSessionAuthorizations() {
+        clearImportedRelays();
         proxy_->clear();
         route_->setCurrentIndex(0);
         if (allowList_) allowList_->clear();
@@ -730,9 +830,16 @@ private:
         deniedDomains_.clear();
         domainOrder_.clear();
         deniedCapReached_ = false;
+        relaySwitched_ = false;
+        relayActiveIdx_ = 0;
         allowedConnCount_ = 0;
         lastTotalSent_ = 0;
         lastTotalRecv_ = 0;
+        if (relayStatusLabel_) {
+            relayStatusLabel_->clear();
+            relayStatusLabel_->setProperty("relayState", QString());
+            relayStatusLabel_->setVisible(false);
+        }
         if (netLog_) netLog_->clear();
         if (netGraph_) netGraph_->reset();
         updateNetStatsHeader();
@@ -787,9 +894,21 @@ private:
         browseBtn_->setEnabled(!active_);
         netModeCombo_->setEnabled(netCapable && !active_);
         const bool socks = allowMode && route_->currentData() == QStringLiteral("socks5");
+        const bool hasList = !importedRelays_.isEmpty();
         route_->setEnabled(!active_ && !strictProfile());
-        proxy_->setVisible(socks);
-        proxy_->setEnabled(!active_);
+        proxy_->setVisible(socks && !hasList);
+        proxy_->setEnabled(!active_ && !hasList);
+        proxyImportBtn_->setVisible(socks);
+        proxyImportBtn_->setEnabled(socks && !active_);
+        proxyClearBtn_->setVisible(socks && hasList);
+        proxyClearBtn_->setEnabled(socks && hasList && !active_);
+        proxyListInfo_->setVisible(socks && hasList);
+        if (socks && hasList) {
+            proxyListInfo_->setText(importedRelays_.size() == 1
+                ? QStringLiteral("1 relais importé · arrêt si indisponible · aucune adresse enregistrée")
+                : QStringLiteral("%1 relais importés · dans l’ordre du fichier · arrêt si tous échouent")
+                      .arg(importedRelays_.size()));
+        }
         allowBox_->setVisible(allowMode && !active_);
         const bool hasRow = allowList_->currentRow() >= 0;
         domainInput_->setEnabled(allowMode && !active_);
@@ -807,7 +926,8 @@ private:
         stopBtn_->setEnabled(active_ && !stopping_);
 
         // Journal et graphique réseau visibles uniquement en session réseau active ou si des événements sont présents.
-        const bool showNetPanel = (active_ && activeAllowedCount_ > 0) || !domainOrder_.isEmpty();
+        const bool hasRelayBanner = relayStatusLabel_ && !relayStatusLabel_->text().isEmpty();
+        const bool showNetPanel = (active_ && activeAllowedCount_ > 0) || !domainOrder_.isEmpty() || hasRelayBanner;
         if (netPanel_) netPanel_->setVisible(showNetPanel);
 
         if (!hasChoice) {
@@ -815,8 +935,8 @@ private:
                 "Sélectionnez une application avec Parcourir… (réseau coupé par défaut, sans paramètres libres)."));
         } else if (socks) {
             netSummary_->setText(QStringLiteral(
-                "SOCKS5 obligatoire • DNS via le proxy • %1 domaine(s) sur le port 443. "
-                "La session se ferme si le proxy devient indisponible.").arg(allowList_->count()));
+                "SOCKS5 obligatoire · DNS distant · %1 domaine(s) sur le port 443 · aucun repli direct")
+                .arg(allowList_->count()));
         } else if (allowMode && isCustom) {
             netSummary_->setText(QStringLiteral(
                 "Proxy HTTPS compatible requis • aucun accès direct • DNS hôte et IP publique visibles • "
@@ -836,6 +956,10 @@ private:
         browseBtn_->setEnabled(false);
         netModeCombo_->setEnabled(false);
         allowBox_->setVisible(false);
+        if (proxyImportBtn_) proxyImportBtn_->setVisible(false);
+        if (proxyClearBtn_) proxyClearBtn_->setVisible(false);
+        if (proxyListInfo_) proxyListInfo_->setVisible(false);
+        if (relayStatusLabel_) relayStatusLabel_->setVisible(false);
         if (netPanel_) netPanel_->setVisible(false);
         reviewRulesBtn_->setVisible(false);
         reviewRulesBtn_->setEnabled(false);
@@ -875,6 +999,66 @@ private:
             }
         }
 #endif
+    }
+
+    void browseProxyList() {
+        if (active_) return;
+#if defined(Q_OS_LINUX)
+        QFileDialog dlg(this, QStringLiteral("Importer une liste de relais SOCKS5"), QDir::homePath());
+        dlg.setOption(QFileDialog::DontUseNativeDialog, true);
+        dlg.setOption(QFileDialog::ReadOnly, true);
+        dlg.setFileMode(QFileDialog::ExistingFile);
+        dlg.setViewMode(QFileDialog::List);
+        dlg.setNameFilter(QStringLiteral("Fichiers texte (*.txt *.list);;Tous les fichiers (*)"));
+        if (dlg.exec() == QDialog::Accepted) {
+            const QStringList files = dlg.selectedFiles();
+            if (!files.isEmpty()) {
+                importProxyList(files.first());
+            }
+        }
+#endif
+    }
+
+    bool parseRelayEventLine(const QByteArray& line) {
+        if (!line.startsWith("EVENT RELAY ")) return false;
+        const QList<QByteArray> parts = line.split(' ');
+        if (parts.size() != 5) return false;
+        const QByteArray& state = parts[2];
+        bool okIdx = false, okTotal = false;
+        const int idx = parts[3].toInt(&okIdx, 10);
+        const int total = parts[4].toInt(&okTotal, 10);
+        if (!okIdx || !okTotal || idx < 1 || total < 1 || idx > total || total > antyx::kMaxProxyRelays) {
+            return false;
+        }
+        QString text;
+        QString color;
+        if (state == "active") {
+            const bool recovered = relaySwitched_ && idx != relayActiveIdx_;
+            relayActiveIdx_ = idx;
+            text = recovered
+                ? QStringLiteral("Relais %1 sur %2 · Connexion rétablie · Flux précédents fermés").arg(idx).arg(total)
+                : QStringLiteral("Relais %1 sur %2 · Actif · Aucune sortie directe").arg(idx).arg(total);
+            color = QStringLiteral("#78d66b");
+        } else if (state == "switching") {
+            relaySwitched_ = true;
+            text = QStringLiteral("Relais %1 sur %2 perdu · Bascule vers le suivant…").arg(idx).arg(total);
+            color = QStringLiteral("#efb16b");
+        } else if (state == "exhausted") {
+            text = QStringLiteral("Relais %1 sur %2 · Tous les relais ont échoué · Arrêt de la session").arg(idx).arg(total);
+            color = QStringLiteral("#e07a6b");
+        } else {
+            return false;
+        }
+        if (relayStatusLabel_) {
+            relayStatusLabel_->setProperty("relayState", QString::fromLatin1(state));
+            relayStatusLabel_->setStyleSheet(QStringLiteral("color: %1; font-size: 12px; font-weight: 600;").arg(color));
+            relayStatusLabel_->setText(text);
+            relayStatusLabel_->setVisible(true);
+        }
+        if (netPanel_ && !netPanel_->isVisible()) {
+            netPanel_->setVisible(true);
+        }
+        return true;
     }
 
     static bool extractResourceFile(const QString& resPath, const QString& rootDir,
@@ -997,7 +1181,7 @@ private:
                         : QStringLiteral("Application active dans l'écran privé (réseau coupé, session temporaire)."));
                 }
             }
-        } else {
+        } else if (!parseRelayEventLine(line)) {
             parseNetworkEventLine(line);
         }
     }
@@ -1062,11 +1246,14 @@ private:
             setStatus("error", QStringLiteral("Le profil strict exige une sortie SOCKS5."));
             return;
         }
-        if (useProxy && (proxy_->text().trimmed().isEmpty() ||
-                         !filteredProfile())) {
-            setStatus("error", QStringLiteral("Indiquez le proxy au format IPv4:port. Aucun lancement direct."));
+        const auto selectedRoute = selectedAuditRoute();
+        if (!selectedRoute || (useProxy && !filteredProfile())) {
+            setStatus("error", QStringLiteral(
+                "Sortie SOCKS5 invalide. Saisissez une IPv4:port ou importez une liste. Aucun lancement direct."));
             return;
         }
+        const QString socksEnvValue = *selectedRoute;
+        const bool usingRelayList = useProxy && !importedRelays_.isEmpty();
         QStringList allowDomains;
         const bool isCustomProxyTarget = !isFirefoxCanonical(launchArg);
         const bool allowMode = filteredProfile();
@@ -1114,7 +1301,7 @@ private:
 
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.remove(QStringLiteral("ANTYX_SOCKS5"));
-        if (useProxy) env.insert(QStringLiteral("ANTYX_SOCKS5"), proxy_->text().trimmed());
+        if (useProxy) env.insert(QStringLiteral("ANTYX_SOCKS5"), socksEnvValue);
         env.remove(QStringLiteral("ANTYX_ALLOW"));
         env.remove(QStringLiteral("ANTYX_PROXY_APP"));
         env.remove(QStringLiteral("ANTYX_SCREEN"));
@@ -1172,6 +1359,10 @@ private:
             const bool userStopped = stopping_;
             cleanup(false);
             clearSessionAuthorizations();
+            if (relayStatusLabel_->property("relayState").toString() != "exhausted") {
+                relayStatusLabel_->clear();
+                relayStatusLabel_->hide();
+            }
             if (userStopped) {
                 setStatus("stopped", QStringLiteral("Application arrêtée (session temporaire et autorisations effacées)."));
             } else if (exitStatus == QProcess::NormalExit && exitCode == 0) {
@@ -1185,10 +1376,12 @@ private:
         });
 
         setStatus("starting", activeAllowedCount_ > 0
-            ? QStringLiteral("Démarrage dans l'écran privé (HTTPS 443 limité à %1 domaine(s))...").arg(activeAllowedCount_)
+            ? (usingRelayList
+                ? QStringLiteral("Vérification des relais SOCKS5 et démarrage dans l'écran privé...")
+                : QStringLiteral("Démarrage dans l'écran privé (HTTPS 443 limité à %1 domaine(s))...").arg(activeAllowedCount_))
             : QStringLiteral("Démarrage dans l'écran privé (réseau coupé, session temporaire)..."));
         updateControls();
-        startTimer_->start(kStartTimeoutMs);
+        startTimer_->start(usingRelayList ? kStartTimeoutRelayListMs : kStartTimeoutMs);
         proc_->start(python, {QStringLiteral("-I"), QStringLiteral("-B"), scriptPath, launchArg});
 #endif
     }

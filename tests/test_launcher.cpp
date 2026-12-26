@@ -245,12 +245,34 @@ int main(int argc, char **argv)
 
             auto *route = dialogue->findChild<QComboBox *>("appRoute");
             auto *proxy = dialogue->findChild<QLineEdit *>("appProxy");
-            EXIGER(route && proxy && route->currentData().toString() == "host");
+            auto *proxyImport = dialogue->findChild<QPushButton *>("appProxyImport");
+            auto *proxyClear = dialogue->findChild<QPushButton *>("appProxyClear");
+            auto *proxyInfo = dialogue->findChild<QLabel *>("appProxyListInfo");
+            auto *relayStatus = dialogue->findChild<QLabel *>("appRelayStatus");
+            auto *netStats = dialogue->findChild<QLabel *>("appNetStats");
+            EXIGER(route && proxy && proxyImport && proxyClear && proxyInfo && relayStatus && netStats);
+            EXIGER(route->currentData().toString() == "host");
+            {
+                const auto hostRoute = appDlg->selectedAuditRoute();
+                EXIGER(hostRoute.has_value() && hostRoute->isEmpty());
+            }
             route->setCurrentIndex(route->findData("socks5"));
-            EXIGER(proxy->isVisible());
+            QApplication::processEvents();
+            EXIGER(proxy->isVisible() && proxyImport->isVisible() && !proxyClear->isVisible());
+            EXIGER(!appDlg->selectedAuditRoute().has_value());
+            demarrer->click();
+            EXIGER(etat() == "error" && !arreter->isEnabled());
+            // Refus virgule manuelle sans troncature silencieuse (maxLength > 21).
+            proxy->setText("127.0.0.1:1080,127.0.0.1:1081");
+            EXIGER(proxy->text() == "127.0.0.1:1080,127.0.0.1:1081");
+            EXIGER(!appDlg->selectedAuditRoute().has_value());
             demarrer->click();
             EXIGER(etat() == "error" && !arreter->isEnabled());
             proxy->setText("127.0.0.1:1080");
+            {
+                const auto manualRoute = appDlg->selectedAuditRoute();
+                EXIGER(manualRoute.has_value() && *manualRoute == "127.0.0.1:1080");
+            }
 
             modeReseau->setCurrentIndex(modeReseau->findData("strict"));
             EXIGER(modeReseau->currentIndex() >= 0 && !route->isEnabled());
@@ -259,8 +281,116 @@ int main(int argc, char **argv)
             EXIGER(appDlg->addAllowedDomain("example.org"));
             demarrer->click();
             EXIGER(etat() == "error" && !arreter->isEnabled());
-            proxy->setText("127.0.0.1:1080");
+
+            // Validation unitaire parseSingleSocks5Endpoint (alignée sur gateway.py).
+            {
+                QString canon;
+                EXIGER(antyx::parseSingleSocks5Endpoint("127.0.0.1:1080", canon) && canon == "127.0.0.1:1080");
+                EXIGER(antyx::parseSingleSocks5Endpoint("1.1.1.1:1080", canon) && canon == "1.1.1.1:1080");
+                EXIGER(!antyx::parseSingleSocks5Endpoint("127.0.0.1:1080,127.0.0.1:1081", canon));
+                EXIGER(!antyx::parseSingleSocks5Endpoint("user@127.0.0.1:1080", canon));
+                EXIGER(!antyx::parseSingleSocks5Endpoint("192.168.1.10:1080", canon));
+                EXIGER(!antyx::parseSingleSocks5Endpoint("10.0.0.2:1080", canon));
+                EXIGER(!antyx::parseSingleSocks5Endpoint("127.0.0.1:0", canon));
+                EXIGER(!antyx::parseSingleSocks5Endpoint("127.0.0.1:080", canon));
+            }
+
+            // Import liste de relais SOCKS5 (CRLF, commentaires #, loopback 127.0.0.1) + EVENT RELAY.
+            {
+                QTemporaryDir relDir;
+                EXIGER(relDir.isValid());
+                const QString validList = relDir.filePath("relays.txt");
+                {
+                    QFile rf(validList);
+                    EXIGER(rf.open(QIODevice::WriteOnly));
+                    rf.write("# Relais de secours locaux\r\n\r\n127.0.0.1:1081\r\n  # autre\r\n127.0.0.1:1082\n127.0.0.1:1083\r\n");
+                }
+                EXIGER(appDlg->importProxyList(validList));
+                QApplication::processEvents();
+                EXIGER(appDlg->importedRelayCount() == 3);
+                {
+                    const auto listRoute = appDlg->selectedAuditRoute();
+                    EXIGER(listRoute.has_value() && *listRoute == "127.0.0.1:1081,127.0.0.1:1082,127.0.0.1:1083");
+                }
+                EXIGER(proxyInfo->isVisible() && proxyInfo->text().contains("3 relais")
+                       && !proxyInfo->text().contains("127.0.0.1"));
+                EXIGER(proxyClear->isVisible() && !proxy->isVisible());
+
+                QApplication::processEvents();
+                EXIGER(proxyClear->height() >= proxyClear->minimumSizeHint().height());
+                EXIGER(proxyInfo->height() >= proxyInfo->fontMetrics().height());
+                const QString relayShot = qEnvironmentVariable("ANTYX_RELAY_SCREENSHOT");
+                if (!relayShot.isEmpty()) {
+                    EXIGER(dialogue->isVisible() && dialogue->grab().save(relayShot, "PNG"));
+                }
+
+                // Statut bascule et index actif sans IP ni pollution des volumes.
+                EXIGER(appDlg->handleLauncherEventLine("EVENT RELAY active 1 3"));
+                EXIGER(relayStatus->isVisible() && relayStatus->text().contains("Relais 1 sur 3")
+                       && !relayStatus->text().contains("127.0.0.1"));
+                EXIGER(appDlg->handleLauncherEventLine("EVENT RELAY switching 1 3"));
+                EXIGER(relayStatus->text().contains("Bascule") && relayStatus->property("relayState") == "switching");
+                EXIGER(appDlg->handleLauncherEventLine("EVENT RELAY active 2 3"));
+                EXIGER(relayStatus->text().contains("Relais 2 sur 3")
+                       && relayStatus->text().contains("Connexion rétablie")
+                       && relayStatus->property("relayState") == "active");
+                EXIGER(netStats->text().contains("Cumul ↑ 0 o / ↓ 0 o") && netLog->toPlainText().isEmpty());
+
+                EXIGER(appDlg->handleLauncherEventLine("EVENT RELAY exhausted 3 3"));
+                EXIGER(relayStatus->property("relayState") == "exhausted"
+                       && relayStatus->text().contains("Tous les relais ont échoué"));
+
+                // Rejet doublon (et remise à zéro de la liste précédente).
+                const QString dupList = relDir.filePath("dup.txt");
+                {
+                    QFile rf(dupList);
+                    EXIGER(rf.open(QIODevice::WriteOnly));
+                    rf.write("127.0.0.1:1081\n127.0.0.1:1081\n");
+                }
+                EXIGER(!appDlg->importProxyList(dupList));
+                EXIGER(etat() == "error" && appDlg->importedRelayCount() == 0 && !proxyInfo->isVisible());
+
+                // Rejet > 16 entrées.
+                const QString bigList = relDir.filePath("too_many.txt");
+                {
+                    QFile rf(bigList);
+                    EXIGER(rf.open(QIODevice::WriteOnly));
+                    for (int k = 1; k <= 17; ++k)
+                        rf.write(QByteArray("127.0.0.1:") + QByteArray::number(2000 + k) + "\n");
+                }
+                EXIGER(!appDlg->importProxyList(bigList));
+                EXIGER(appDlg->importedRelayCount() == 0);
+
+                // Rejet > 8 KiB.
+                const QString hugeList = relDir.filePath("huge.txt");
+                {
+                    QFile rf(hugeList);
+                    EXIGER(rf.open(QIODevice::WriteOnly));
+                    rf.write(QByteArray(9000, '#'));
+                }
+                EXIGER(!appDlg->importProxyList(hugeList));
+                EXIGER(appDlg->importedRelayCount() == 0);
+
+                // Rejet lien symbolique.
+                const QString symList = relDir.filePath("sym.txt");
+                if (QFile::link(validList, symList)) {
+                    EXIGER(!appDlg->importProxyList(symList));
+                    EXIGER(appDlg->importedRelayCount() == 0);
+                }
+
+                // Effacer remet la saisie manuelle.
+                EXIGER(appDlg->importProxyList(validList) && appDlg->importedRelayCount() == 3);
+                proxyClear->click();
+                QApplication::processEvents();
+                EXIGER(appDlg->importedRelayCount() == 0 && proxy->isVisible() && !proxyClear->isVisible());
+
+                // Réinitialisation sur changement de profil (strict -> allowlist).
+                EXIGER(appDlg->importProxyList(validList) && appDlg->importedRelayCount() == 3);
+            }
+
             modeReseau->setCurrentIndex(modeReseau->findData("allowlist"));
+            QApplication::processEvents();
+            EXIGER(appDlg->importedRelayCount() == 0);
             EXIGER(route->isEnabled() && route->currentData().toString() == "host");
             EXIGER(allowList->count() == 0 && proxy->text().isEmpty());
             route->setCurrentIndex(route->findData("socks5"));
@@ -275,6 +405,7 @@ int main(int argc, char **argv)
             EXIGER(appDlg->selectCustomBinary(nextBin));
             QApplication::processEvents();
             EXIGER(allowList->count() == 0 && modeReseau->currentData().toString() == "offline");
+            EXIGER(appDlg->importedRelayCount() == 0);
 
             EXIGER(proxy->text().isEmpty() && route->currentData().toString() == "host");
             // Aucune divulgation du chemin dans l'arbre ou le journal de la fenêtre principale.

@@ -47,6 +47,23 @@ utilisent le bureau hôte. La boîte ne protège pas contre un hôte compromis.
 5. Cliquez sur **Arrêter** avant de modifier les règles. Les autorisations sont
    effacées après chaque session. Un nouveau lancement se fait hors ligne par défaut.
 
+### Importer des relais de secours
+
+Dans **Lancer**, choisissez **Strict**, puis **Importer une liste…**. Le champ manuel accepte un seul relais. Pour plusieurs relais, créez un fichier texte UTF-8 de 8 Kio maximum. Exemple avec deux services locaux fictifs à remplacer par vos propres relais de confiance :
+
+```text
+# Principal
+127.0.0.1:1080
+# Secours
+127.0.0.1:1081
+```
+
+- Fournissez 1 à 16 adresses IPv4 publiques ou de boucle locale, sans identifiant. Les lignes vides et les commentaires commençant par `#` sont ignorés. Toute erreur ou répétition rejette le fichier entier.
+- Ajoutez les domaines autorisés puis démarrez. Antyx sélectionne le premier relais qui accepte la négociation SOCKS5 sans authentification. Cela ne garantit pas que la destination soit joignable.
+- À la détection d’une panne, les ouvertures sont bloquées et les tunnels existants sont fermés. Antyx teste les relais suivants dans l’ordre et revient en tête de liste si nécessaire. L’application doit rouvrir ses connexions. Ne renvoyez pas une opération sensible sans en vérifier le résultat.
+- Si aucun autre relais ne répond, la session s’arrête. Le refus explicite d’une destination par un relais est respecté. Il ne déclenche aucun nouvel essai. Un changement de relais peut modifier votre IP publique.
+- **Effacer** revient à la saisie manuelle. L’import est temporaire. Le fichier d’origine reste sur votre disque. Le test externe BrowserLeaks, sur confirmation séparée, reprend la route sélectionnée au moment du test.
+
 ![Firefox sur Mint avec les tentatives bloquées au démarrage](firefox-filter.png)
 
 Le filtre contrôle les destinations demandées au relais sur TCP 443. Sans SOCKS5,

@@ -1,0 +1,7 @@
+Antyx for Windows uses the dynamically linked libraries and plugins of Qt 6.8.3.
+Copyright The Qt Company Ltd and other contributors. Qt is distributed under
+the GNU Lesser General Public License version 3. See LGPL-3.txt and LICENSE.
+You may replace the Qt libraries with compatible modified versions.
+Corresponding Qt sources, including copyright and third-party notices:
+https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
+https://download.qt.io/archive/qt/6.8/6.8.3/single/

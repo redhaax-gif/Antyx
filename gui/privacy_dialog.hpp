@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 #include <QByteArray>
 #include <QCloseEvent>
@@ -39,12 +40,13 @@ public:
     };
 
     using SessionActiveFn = std::function<bool()>;
+    using RouteFn = std::function<std::optional<QString>()>;
     using OpenAuditFn = std::function<void()>;
 
     explicit PrivacyCheckDialog(QWidget* parent = nullptr,
                                 SessionActiveFn isSessionActive = {},
-                                OpenAuditFn openAudit = {})
-        : QDialog(parent), isSessionActive_(std::move(isSessionActive)), openAudit_(std::move(openAudit)) {
+                                OpenAuditFn openAudit = {}, RouteFn route = {})
+        : QDialog(parent), isSessionActive_(std::move(isSessionActive)), openAudit_(std::move(openAudit)), route_(std::move(route)) {
         setObjectName(QStringLiteral("privacyDialog"));
         setWindowTitle(QStringLiteral("Confidentialité Firefox — Antyx"));
         setModal(false);
@@ -296,6 +298,7 @@ private:
 
     SessionActiveFn isSessionActive_;
     OpenAuditFn openAudit_;
+    RouteFn route_;
     QLabel* scoreLabel_ = nullptr;
     QProgressBar* progressBar_ = nullptr;
     QTreeWidget* resultsTree_ = nullptr;
@@ -416,26 +419,21 @@ private:
             return;
         }
 
-        QString socks5Val;
-        bool useSocks5 = false;
-        if (QWidget* top = parentWidget()) {
-            if (auto* route = top->findChild<QComboBox*>(QStringLiteral("appRoute"))) {
-                if (route->currentData().toString() == QStringLiteral("socks5")) {
-                    useSocks5 = true;
-                    auto* proxy = top->findChild<QLineEdit*>(QStringLiteral("appProxy"));
-                    socks5Val = proxy ? proxy->text().trimmed() : QString();
-                }
-            }
-        }
-        if (useSocks5 && socks5Val.isEmpty()) {
+        const auto route = route_ ? route_() : std::nullopt;
+        if (!route) {
             setState("error", QStringLiteral(
-                "Test externe refusé : route SOCKS5 choisie sans adresse IPv4:port valide (aucun repli direct)."));
+                "Test externe refusé. Vérifiez la sortie SOCKS5 dans Lancer. Aucun repli direct."));
             return;
         }
-
-        const QString routeDesc = useSocks5
-            ? QStringLiteral("via le proxy SOCKS5 configuré (%1, sans repli direct)").arg(socks5Val)
-            : QStringLiteral("via la connexion directe de cet ordinateur");
+        const QString socks5Val = *route;
+        const bool useSocks5 = !socks5Val.isEmpty();
+        const int relayCount = useSocks5 ? 1 + socks5Val.count(',') : 0;
+        const QString routeDesc = !useSocks5
+            ? QStringLiteral("via la connexion directe de cet ordinateur")
+            : relayCount == 1
+              ? QStringLiteral("via le proxy SOCKS5 configuré, sans repli direct")
+              : QStringLiteral("via %1 relais SOCKS5 de secours, sans repli direct. "
+                               "Une bascule peut changer l’IP en cours de test").arg(relayCount);
         const QString confirmMsg = QStringLiteral(
             "Ce test optionnel ouvre 24 pages sur browserleaks.com et ses sous-domaines de test "
             "(durée ~2 min) %1.\n\n"
@@ -492,7 +490,7 @@ private:
             QStringLiteral("-B"),
             QDir(tempDir_->path()).filePath(QStringLiteral("online_check.py")),
             QStringLiteral("--browserleaks")
-        }, cleanAntyxEnv(useSocks5 ? socks5Val : QString()), kOnlineTimeoutMs);
+        }, cleanAntyxEnv(useSocks5 ? socks5Val : QString()), kOnlineTimeoutMs + relayCount * 3000);
 #endif
     }
 
