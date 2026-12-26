@@ -75,3 +75,17 @@ Antyx compare les états par identifiant de contrôle en mémoire. Pour effectue
 Les rapports HTML et PDF présentent les échecs en premier. Chaque fiche donne le résultat observé, le résultat attendu, la méthode, les limites et un conseil. Le PDF groupe les contrôles par quatre. Une annulation ou un résultat invalide interrompt la mesure et retire la note affichée.
 
 Les comparaisons distinguent un changement d’état d’un contrôle absent du mode choisi. Une référence chiffrée chargée depuis le disque contient les états, sans le mode de l’audit d’origine. Un contrôle absent de la nouvelle mesure ne vaut aucune amélioration.
+
+## Vérifier le comportement de sendBeacon sur Mint
+
+Le contrôle JavaScript compte l’absence de l’API. Un test complémentaire vérifie les envois sans modifier cette note. Il nécessite le Firefox natif de Mint et Bubblewrap. Il se lance depuis la racine du dépôt.
+
+```sh
+/usr/bin/python3 -I -B -W error tests/test_beacon.py -v
+```
+
+Deux profils temporaires séparés tournent sans affichage dans des espaces réseau qui ne possèdent que la boucle locale. Le premier sert de témoin positif avec les balises activées. Le second reprend les préférences Antyx sans modification. Une requête ordinaire doit atteindre le serveur local et une autre doit être refusée par la passerelle dans les deux cas. Aucun tunnel ne doit s’ouvrir.
+
+Le test exige que la balise locale soit reçue avec le témoin et que la balise adressée au domaine interdit soit vue puis bloquée par la passerelle. Avec le profil Antyx, aucun de ces deux canaux ne doit voir de balise pendant la fenêtre d’observation de cinq secondes après les signaux de contrôle. Le [code de Firefox](https://github.com/mozilla-firefox/firefox/blob/main/dom/base/Navigator.cpp) explique pourquoi un appel peut renvoyer `true` même si la préférence `beacon.enabled` coupe l’envoi.
+
+La mesure concerne cette version de Firefox, ces préférences et ces deux destinations de test. Une application peut transmettre des données par d’autres moyens sur une connexion autorisée.
