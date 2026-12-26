@@ -526,6 +526,8 @@ class ConnectGateway:
                     self._start_failover(epoch)
         except asyncio.CancelledError:
             pass
+        except Exception:
+            self._trigger_fatal()
 
     async def start(self, socket_path: str):
         # Mandatory SOCKS5 pre-check BEFORE binding/listening or emitting LISTENING.
@@ -608,12 +610,15 @@ class ConnectGateway:
         if socket_path:
             _unlink_socket_safe(socket_path)
 
-    def _handle_client_wrapper(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    async def _handle_client_wrapper(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        # asyncio schedules this coroutine as the connection task. A synchronous
+        # callback runs before that task exists and cannot track pending SOCKS opens.
         task = asyncio.current_task()
-        if task is not None:
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
-        return self.handle_client(reader, writer)
+        self._tasks.add(task)
+        try:
+            await self.handle_client(reader, writer)
+        finally:
+            self._tasks.discard(task)
 
     @staticmethod
     async def _send_http_error(writer: asyncio.StreamWriter, status: str):
@@ -880,6 +885,8 @@ def main(argv=None) -> int:
     try:
         allowlist = parse_allow(os.environ.get('ANTYX_ALLOW', ''))
         socks5 = parse_socks5_list(os.environ.get('ANTYX_SOCKS5', ''))
+        if 'ANTYX_SOCKS5' in os.environ and not socks5:
+            return 64
     except ValueError:
         return 64
     loop = asyncio.new_event_loop()

@@ -193,6 +193,61 @@ class FailoverParseTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 self.gw.parse_socks5_list(bad)
 
+    def test_explicit_empty_proxy_does_not_enable_direct_access(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = sp.run([*PYTHON, str(GATEWAY_PATH), os.path.join(tmp, 'gw.sock')],
+                            env={'ANTYX_ALLOW': 'example.org', 'ANTYX_SOCKS5': ''},
+                            capture_output=True, timeout=3)
+            self.assertEqual(result.returncode, 64)
+            self.assertNotIn(b'LISTENING', result.stdout)
+
+    def test_pending_connect_aborted_before_backup(self):
+        async def run(path):
+            pending = asyncio.Event()
+            disconnected = asyncio.Event()
+            ready = asyncio.Event()
+
+            async def accept(reader, writer):
+                try:
+                    await reader.readexactly(3)
+                    writer.write(bytes([5, 0]))
+                    await writer.drain()
+                    if await reader.read(512):
+                        # Keep the SOCKS CONNECT request pending through watchdog failure.
+                        pending.set()
+                        if not await reader.read(1):
+                            disconnected.set()
+                except ConnectionError:
+                    disconnected.set()
+                finally:
+                    writer.close()
+
+            def event(line):
+                if line == 'EVENT RELAY active 2 2':
+                    ready.set()
+
+            async with await asyncio.start_server(accept, '127.0.0.1', 0) as primary, \
+                    await asyncio.start_server(accept, '127.0.0.1', 0) as backup:
+                routes = tuple(s.sockets[0].getsockname() for s in (primary, backup))
+                gw = self.gw.ConnectGateway({'example.org'}, emit=event, socks5=routes,
+                                            socks5_probe_interval=0.15)
+                await gw.start(path)
+                reader, writer = await asyncio.open_unix_connection(path)
+                try:
+                    writer.write(b'CONNECT example.org:443 HTTP/1.1\r\n\r\n')
+                    await writer.drain()
+                    await asyncio.wait_for(pending.wait(), 2)
+                    primary.close()
+                    await asyncio.wait_for(ready.wait(), 2)
+                    await asyncio.wait_for(disconnected.wait(), 0.6)
+                    self.assertEqual(await asyncio.wait_for(reader.read(1), 1), b'')
+                finally:
+                    writer.close()
+                    await gw.close(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            asyncio.run(run(os.path.join(tmp, 'gateway.sock')))
+
     def test_cancel_during_socks5_connect_closes_writer_and_failover_error_triggers_fatal(self):
         # 1. CancelledError during socks5_connect_domain must close/abort upstream writer (no leak)
         hang_srv = TaggedSocks5Server(b'H', mode='hang')
