@@ -119,36 +119,29 @@ Pour compiler également le contrôle réseau en Rust 1.74+, ajoutez
 
 ### Vérifier l’isolation et la confidentialité
 
-Sous Linux, trois outils sont accessibles dans **Journal et diagnostic**
-(boutons côte à côte) ainsi que dans le menu **Outils** :
+Sur Linux Mint, cliquez sur **Comparer avant / après** en haut de la fenêtre. La commande **Outils → Comparer la confidentialité** ouvre le même contrôle. Le test démarre sans connexion Internet, avec Firefox natif, Bubblewrap et Xephyr. Les deux fenêtres privées se ferment automatiquement. Le profil personnel reste fermé.
 
-- **Centre d’audit** contrôle les protections locales avec trois niveaux de test.
-  La fiche de chaque contrôle détaille la méthode, les observations et les limites.
-  [Comprendre le calcul du score](security/audit.md).
-  La comparaison utilise le dernier audit en mémoire. Pour comparer après un
-  redémarrage, utilisez **Chiffrer une référence** puis **Charger une référence**
-  avant le nouvel audit. Cette option requiert `python3-cryptography` et une
-  phrase secrète de 12 caractères minimum. Seuls les identifiants des contrôles
-  et leurs états sont enregistrés. La perte de la phrase empêche la relecture.
-  Les exports JSON, HTML et PDF contiennent le rapport complet en clair.
-- **Tester l’isolation** (`Outils → Tester l’isolation Linux`) : exécute une
-  sonde fixe (7 contrôles) avec Python 3 et Bubblewrap, sans serveur externe.
-  Un succès valide ces 7 canaux mais pas une application tierce quelconque.
-- **Tester la confidentialité** (`Outils → Tester la confidentialité`) : lance
-  automatiquement un contrôle local **entièrement hors ligne** sur le vrai
-  Firefox natif (`/usr/lib/firefox/firefox`) dans Bubblewrap + Xephyr avec le
-  profil durci (sans proxy ni socket hôte). Il évalue **10 contrôles JS réels**
-  (WebRTC, géolocalisation, WebGL, WebGPU, caméra/micro, GPC, fuseau UTC,
-  batterie, notifications, `sendBeacon`) et affiche une note
-  **`Protections Firefox : X/Y`** accompagnée de conseils. Les contrôles à revoir apparaissent en premier.
-  Tant qu’Antyx est ouvert, la fenêtre compare les résultats au dernier test local réussi.
-  Les résultats restent en mémoire et ne sont pas écrits sur disque.
-  **Limites** : aucune promesse d’anonymat absolu ; le signal GPC reste
-  déclaratif ; la disponibilité de l’API `sendBeacon` ne prouve aucun envoi
-  observé (limiter les domaines autorisés).
+Le tableau affiche 19 lignes. Sélectionnez-en une pour lire la méthode et les limites.
+
+| Mesures | Avant | Après |
+|---|---|---|
+| 5 accès du PC | Une sonde locale essaie d’ouvrir un fichier témoin, l’identifiant machine et la configuration DNS. Elle vérifie une variable de test et un service local. | La même sonde est exécutée dans la boîte. Chaque accès devenu impossible compte comme bloqué. |
+| 10 protections Firefox | Firefox neuf, sans préférences Antyx, dans une boîte hors ligne. | Même page de test dans un second profil neuf avec les préférences Antyx. |
+| 4 observations complémentaires | Cœurs déclarés, dimensions de l’écran privé, lecture d’un pixel Canvas et mesure du texte. | Valeurs ou capacités encore observables. Ces différences ne donnent aucun point. |
+
+**À vérifier** attire l’attention sur une fonction encore présente ou une protection non confirmée. Par exemple, la présence de `sendBeacon` ne prouve aucun envoi. Un contrôle contradictoire ou incomplet ne doit jamais être interprété comme une protection. **Sans témoin** signifie que l’accès était déjà indisponible sur le PC. En cas d’alerte sur un accès du PC encore possible, n’utilisez pas la boîte pour des données sensibles.
+
+Le test compare des sessions dédiées. Il ne révèle ni votre IP de sortie, ni le résolveur que voit un site, ni l’efficacité de votre VPN. Un résultat de 9/10 signifie que neuf protections correspondent aux attentes de la page, sans donner de pourcentage d’anonymat. Les résultats restent dans la fenêtre jusqu’à la fermeture ou au prochain test.
+
+Le menu **Autres contrôles** rassemble les fonctions avancées.
+
+- **Audit approfondi et rapports** ouvre le centre d’audit local. Les trois modes et les [règles de calcul](security/audit.md) y sont décrits. Pour comparer deux audits après redémarrage, utilisez **Chiffrer une référence** puis **Charger une référence**. Cette option requiert `python3-cryptography` et une phrase secrète de 12 caractères minimum. Seuls les identifiants des contrôles et leurs états sont enregistrés. Les exports JSON, HTML et PDF restent en clair.
+- **Diagnostic Linux dans le journal** lance sept vérifications d’isolation sans connexion extérieure et ouvre l’onglet **Activité**.
+- **Vérifier sur Internet** ouvre le choix du site. Les observations externes remplacent le tableau local. **Comparer à nouveau** relance le test hors ligne.
+
 ### Comparer avec un site externe
 
-Dans **Outils → Tester la confidentialité**, laissez le contrôle local se terminer. Choisissez un site dans **Test externe**, cliquez sur **Vérifier en ligne…** puis vérifiez la destination et la sortie réseau indiquées. Par défaut, la réponse est **Non**. Chaque confirmation ouvre une session Firefox temporaire indépendante. Une session déjà active empêche le démarrage du test externe.
+Choisissez **Autres contrôles → Vérifier sur Internet** puis le site. Vérifiez la destination et la sortie réseau indiquées. Par défaut, la réponse est **Non**. Chaque confirmation ouvre une session Firefox temporaire indépendante. Une session déjà active empêche le démarrage du test externe.
 
 | Site | Ce qu’Antyx cherche sur les pages |
 |---|---|
@@ -259,4 +252,4 @@ ne doit apparaître sur le bureau de l’utilisateur. Le test vérifie l’état
 de la fenêtre, la séparation du réseau et des témoins locaux, puis l’arrêt
 des processus. Un serveur X absent doit provoquer un refus explicite.
 
-![Résultat du test de confidentialité local](privacy-score.png)
+[Comparer les protections avant et après isolation](#vérifier-lisolation-et-la-confidentialité)

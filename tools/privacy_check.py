@@ -1,8 +1,10 @@
 """Dynamic offline Firefox privacy check inside Bubblewrap + Xephyr.
 
-Launched by Qt via: /usr/bin/python3 -I -B privacy_check.py
+Launched by Qt via: /usr/bin/python3 -I -B privacy_check.py [--compare|--report]
 (with sibling launcher.py and bridge.py in the same directory).
 Outputs a single JSON object {"checks": [{"name", "passed", "advice"}]} on stdout,
+or {"before": "...", "after": "...", "checks": [...]} with --compare,
+or adds local witnesses and numeric browser readings with --report,
 or exits non-zero without printing any score on failure/timeout/signal.
 """
 import ctypes
@@ -89,9 +91,11 @@ def _load_sibling(name: str):
     return mod
 
 
-def build_test_html(nonce: str) -> str:
+def build_test_html(nonce: str, details=False) -> str:
     if not re.fullmatch(r'[0-9a-f]{16}', nonce):
         raise ValueError('invalid nonce')
+    extra = (" + ':' + [navigator.hardwareConcurrency, screen.width, screen.height, canvasRead(), textRead(), glStatus].join(':')"
+             if details else "")
     return f"""<!DOCTYPE html>
 <html lang="fr">
 <head><meta charset="utf-8"><title>Antyx</title></head>
@@ -116,10 +120,31 @@ def build_test_html(nonce: str) -> str:
     return false;
   }}
 
+  // Only booleans leave this throwaway page, never pixels or text widths.
+  function canvasRead() {{
+    try {{
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.fillStyle = '#3682ab';
+      ctx.fillRect(0, 0, 8, 8);
+      const px = ctx.getImageData(0, 0, 8, 8).data;
+      return px.length === 256 && px[0] === 54 && px[1] === 130 && px[2] === 171 ? 1 : 0;
+    }} catch (e) {{ return 0; }}
+  }}
+  function textRead() {{
+    const sample = document.createElement('span');
+    sample.textContent = 'Antyx';
+    document.body.appendChild(sample);
+    const rect = sample.getBoundingClientRect();
+    sample.remove();
+    return rect.width > 0 && rect.height > 0 ? 1 : 0;
+  }}
+  let glStatus = 0;
   function hasWebGlOff() {{
     try {{
       const c = document.createElement('canvas');
-      return !c.getContext('webgl') && !c.getContext('webgl2') && !c.getContext('experimental-webgl');
+      const off = !c.getContext('webgl') && !c.getContext('webgl2') && !c.getContext('experimental-webgl');
+      glStatus = off ? 1 : 2;
+      return off;
     }} catch (e) {{
       return false;
     }}
@@ -172,7 +197,7 @@ def build_test_html(nonce: str) -> str:
     hasSendBeaconAbsent()
   ];
   const bits = results.map((v) => (v ? '1' : '0')).join('');
-  document.title = 'ANTYX_PC:{nonce}:' + bits;
+  document.title = 'ANTYX_PC:{nonce}:' + bits{extra};
 }})();
 </script>
 </body>
@@ -204,52 +229,65 @@ def build_report(bits: str) -> dict:
     return {'checks': checks}
 
 
-def build_sandbox_command(launcher, display: str, cookie: Path, user_js: Path, html_file: Path):
+def build_compare_report(before_bits: str, after_bits: str) -> dict:
+    # Validate both bitstrings via build_report so schema and length are strictly enforced.
+    build_report(before_bits)
+    after_report = build_report(after_bits)
+    return {
+        'before': before_bits,
+        'after': after_bits,
+        'checks': after_report['checks'],
+    }
+
+
+def build_sandbox_command(launcher, display: str, cookie: Path, user_js, html_file: Path):
     base_args = launcher.command(FIREFOX_BIN, display, cookie)
     if base_args[-2:] != ['--', FIREFOX_BIN]:
         raise ValueError('unexpected launcher.command output')
-    return base_args[:-2] + [
+    # Force a non-UTC sandbox TZ so UTC (offset 0) is only reported when Firefox RFP overrides it.
+    extra = [
+        '--setenv', 'TZ', 'UTC-2',
         '--dir', '/run/antyx',
         '--ro-bind', str(html_file), '/run/antyx/check.html',
         '--dir', '/tmp/home/profile',
-        '--ro-bind', str(user_js), '/tmp/home/profile/user.js',
+    ]
+    if user_js is not None:
+        extra.extend(['--ro-bind', str(user_js), '/tmp/home/profile/user.js'])
+    return base_args[:-2] + extra + [
         '--',
         FIREFOX_BIN, '-no-remote', '-profile', '/tmp/home/profile',
         'file:///run/antyx/check.html',
     ]
 
 
-def run_check(timeout: float = DEFAULT_TIMEOUT) -> int:
-    if not os.environ.get('DISPLAY'):
-        return 69
-    for exe in ('Xephyr', 'bwrap', 'xwininfo'):
-        if not os.access('/usr/bin/' + exe, os.X_OK):
-            return 69
-    if not os.access(FIREFOX_BIN, os.X_OK):
-        return 69
+def parse_local_values(tree, nonce, bits):
+    if not re.fullmatch(r'[0-9a-f]{16}', nonce) or not re.fullmatch('[01]{10}', bits):
+        raise ValueError('invalid report')
+    match = re.search(r'ANTYX_PC:' + nonce + ':' + bits + r':(\d{1,4}):(\d{1,5}):(\d{1,5}):([01]):([01]):([012])(?=[ "\n])',
+                      tree.decode('utf-8', 'replace'))
+    if not match:
+        raise ValueError('missing measurements')
+    values = list(map(int, match.groups()))
+    if not (1 <= values[0] <= 4096 and all(1 <= n <= 65535 for n in values[1:3])):
+        raise ValueError('invalid measurements')
+    return values
 
-    launcher = _load_sibling('launcher')
-    bridge = _load_sibling('bridge')
-    # Validate native Firefox ELF through launcher's own checks.
-    launcher.resolve_target(FIREFOX_BIN)
 
+def _measure_bits(launcher, host: dict, user_js_text, timeout: float, details=None):
+    if stopping:
+        return None
     nonce = secrets.token_hex(8)
-    prefs = bridge.preferences(port=None)
-    user_js_text = ''.join(
-        f'user_pref("{k}", {json.dumps(v)});\n' for k, v in prefs.items()
-    )
-    html_text = build_test_html(nonce)
-
-    host = {k: os.environ[k] for k in ('DISPLAY', 'XAUTHORITY', 'HOME') if k in os.environ}
-    host.update(PATH='/usr/bin:/bin', LANG='C.UTF-8')
+    html_text = build_test_html(nonce, details is not None)
 
     with tempfile.TemporaryDirectory(prefix='antyx-pc-', dir='/tmp') as tmp:
         os.chmod(tmp, 0o700)
         cookie = Path(tmp) / 'auth'
         launcher.auth_file(cookie)
-        user_js = Path(tmp) / 'user.js'
-        user_js.write_text(user_js_text, encoding='ascii')
-        user_js.chmod(0o444)
+        user_js = None
+        if user_js_text is not None:
+            user_js = Path(tmp) / 'user.js'
+            user_js.write_text(user_js_text, encoding='ascii')
+            user_js.chmod(0o444)
         html_file = Path(tmp) / 'check.html'
         html_file.write_text(html_text, encoding='utf-8')
         html_file.chmod(0o444)
@@ -267,14 +305,18 @@ def run_check(timeout: float = DEFAULT_TIMEOUT) -> int:
             start_deadline = time.monotonic() + 8.0
             while not select.select([server.stdout], [], [], 0.08)[0]:
                 if stopping or time.monotonic() >= start_deadline:
-                    return 69
+                    return None
             display = server.stdout.readline(12).strip().decode('ascii')
             if not display.isdecimal() or server.poll() is not None or stopping:
-                return 69
+                return None
             sock = Path('/tmp/.X11-unix/X' + display)
             if not sock.is_socket() or sock.stat().st_uid != os.getuid():
-                return 69
+                return None
 
+            if details is not None and user_js_text is None:
+                details.update(_load_sibling('surface').compare(launcher, display, cookie))
+                if stopping:
+                    return None
             bwrap_cmd = build_sandbox_command(launcher, display, cookie, user_js, html_file)
             client = sp.Popen(
                 bwrap_cmd, env={}, cwd=tmp,
@@ -305,23 +347,75 @@ def run_check(timeout: float = DEFAULT_TIMEOUT) -> int:
                 time.sleep(0.15)
 
             if stopping or bits is None:
-                return 69
-
-            report = build_report(bits)
-            print(json.dumps(report, ensure_ascii=False), flush=True)
-            return 0
+                return None
+            if details is not None:
+                key = 'standard' if user_js_text is None else 'protected'
+                details[key] = parse_local_values(listing.stdout, nonce, bits)
+            return bits
         finally:
             launcher.stop(client)
             launcher.stop(server)
 
 
+def run_check(timeout: float = DEFAULT_TIMEOUT, compare: bool = False, detailed: bool = False) -> int:
+    if not os.environ.get('DISPLAY'):
+        return 69
+    for exe in ('Xephyr', 'bwrap', 'xwininfo'):
+        if not os.access('/usr/bin/' + exe, os.X_OK):
+            return 69
+    if not os.access(FIREFOX_BIN, os.X_OK):
+        return 69
+
+    launcher = _load_sibling('launcher')
+    bridge = _load_sibling('bridge')
+    # Validate native Firefox ELF through launcher's own checks.
+    launcher.resolve_target(FIREFOX_BIN)
+
+    prefs = bridge.preferences(port=None)
+    user_js_text = ''.join(
+        f'user_pref("{k}", {json.dumps(v)});\n' for k, v in prefs.items()
+    )
+
+    host = {k: os.environ[k] for k in ('DISPLAY', 'XAUTHORITY', 'HOME') if k in os.environ}
+    host.update(PATH='/usr/bin:/bin', LANG='C.UTF-8')
+
+    if not compare:
+        bits = _measure_bits(launcher, host, user_js_text, timeout)
+        if stopping or bits is None:
+            return 69
+        report = build_report(bits)
+        print(json.dumps(report, ensure_ascii=False), flush=True)
+        return 0
+
+    details = {} if detailed else None
+    if detailed:
+        print('STANDARD', file=sys.stderr, flush=True)
+    before_bits = _measure_bits(launcher, host, None, timeout, details)
+    if stopping or before_bits is None:
+        return 69
+    if detailed:
+        print('HARDENED', file=sys.stderr, flush=True)
+    after_bits = _measure_bits(launcher, host, user_js_text, timeout, details)
+    if stopping or after_bits is None:
+        return 69
+    report = build_compare_report(before_bits, after_bits)
+    if detailed:
+        report.update(details)
+    print(json.dumps(report, ensure_ascii=False), flush=True)
+    return 0
+
+
 def main() -> int:
-    if len(sys.argv) != 1:
+    if len(sys.argv) == 1:
+        compare = False
+    elif len(sys.argv) == 2 and sys.argv[1] in ('--compare', '--report'):
+        compare = True
+    else:
         return 64
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     try:
-        return run_check()
+        return run_check(compare=compare, detailed=sys.argv[1:] == ['--report'])
     except (OSError, ValueError, RuntimeError, sp.SubprocessError):
         return 69
 

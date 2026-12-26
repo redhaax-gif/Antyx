@@ -71,16 +71,23 @@ ne figure pas nécessairement dans le journal.
 
 ## Contrôle de confidentialité et tests externes
 
-- **Contrôle local hors ligne (`tools/privacy_check.py`, `gui/privacy_dialog.hpp`)** :
-  accessible depuis le bouton **Tester confidentialité** (à côté de **Tester
-  l’isolation**), il démarre automatiquement une vraie session Firefox natif
-  entièrement hors ligne (Bubblewrap + Xephyr privé, profil durci sans proxy ni
-  socket hôte) sur une page HTML locale montée en lecture seule. Il exécute
-  **10 contrôles JS réels** et affiche un score `Protections Firefox : X/Y`
-  (aucune valeur d’empreinte remontée, aucune donnée enregistrée). **Limites** :
-  ne garantit pas l’anonymat absolu ; le signal GPC est déclaratif ; une API
-  `sendBeacon` présente ne signifie pas qu’un envoi a lieu (le filtrage par
-  domaines reste déterminant).
+- **Contrôle local hors ligne**. La commande **Comparer avant / après**
+  lance `tools/privacy_check.py --report`. La comparaison du PC utilise
+  `tools/surface.py`. Le marqueur de fichier et la variable sont synthétiques.
+  Le seul serveur de test écoute temporairement sur `127.0.0.1`. Une connexion
+  locale de référence doit aboutir. La sonde isolée tente ensuite le même accès.
+  Les fichiers de configuration et d’identité sont ouverts sans lecture.
+- **Page locale Firefox**. Les deux profils utilisent un écran privé de test
+  et le même décalage synthétique UTC+2 pour tester la neutralisation du fuseau.
+  L’option `--compare` renvoie les dix états de chaque passage et les contrôles
+  détaillés du second. Sans option, le contrat du centre d’audit reste inchangé.
+  Dans le rapport de l’interface, la page ajoute le nombre de cœurs déclaré,
+  les dimensions CSS et des indicateurs de lecture de Canvas et du texte.
+  Un nonce aléatoire associe chaque réponse à son lancement. Les mesures
+  numériques passent par le titre de la fenêtre privée puis un tube vers Qt.
+  Aucun pixel, identifiant machine ou profil personnel n’est exporté.
+  Les [limites du test de sendBeacon](audit.md#vérifier-le-comportement-de-sendbeacon-sur-mint)
+  restent valables.
 - **Vérification optionnelle BrowserLeaks (`tools/online_check.py`)** : lancée
   uniquement après confirmation explicite de l’utilisateur (refusée si une
   session Antyx est active). Elle parcourt les **24 pages** de `browserleaks.com`
@@ -97,6 +104,9 @@ ne figure pas nécessairement dans le journal.
   dans un profil neuf et attend 14 secondes après la navigation. L’observateur
   exige l’URL HTTPS attendue avant d’interpréter un champ. Les redirections,
   les traductions et les champs absents peuvent rendre la mesure non concluante.
+  Les pages de vérification intermédiaires, les adresses inattendues et les
+  contenus manquants empêchent un verdict positif. Une absence de fuite
+  WebRTC déclarée par un site ne démontre pas la désactivation de l’API.
   L’observateur ne transmet que des codes prédéfinis. Les compteurs de refus et
   d’autorisations proviennent des événements du relais, sans lien garanti entre
   une tentative particulière et une mesure.

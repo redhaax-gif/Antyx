@@ -5,7 +5,7 @@ Lancez une application dans une session temporaire, choisissez ses destinations 
 
 - **Hors ligne par défaut.** Sous Linux, ouvrez Firefox ou un exécutable compatible sans lui donner accès à votre dossier personnel.
 - **Connexions à la carte.** Autorisez des domaines précis sur le port 443 et suivez les refus et les volumes en direct. En cas de panne SOCKS5, choisissez entre la relève automatique et l’arrêt immédiat à la détection.
-- **Audit local.** Consultez les preuves de chaque contrôle et comparez deux sessions. Un résultat critique négatif ou incertain suspend le score.
+- **Comparer avant / après.** Vérifiez cinq accès du PC et comparez Firefox standard à Firefox durci sur une page locale. Sélectionnez un résultat pour comprendre ce qu’une page peut encore observer.
 
 Sous Windows, Antyx propose le lancement via Sandboxie. Le filtrage et le centre d’audit sont réservés à Linux. Le score mesure les protections testées et ne garantit pas l’anonymat.
 

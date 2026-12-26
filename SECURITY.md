@@ -19,3 +19,8 @@ le résultat attendu et le résultat obtenu. Ne jamais publier de secrets ni de 
 Voir le [modèle de menace](docs/security/threat-model.md).
 
 En mode SOCKS5, un repli vers une connexion directe, une résolution du domaine par l’hôte, ou le démarrage malgré une liste invalide constituent des défaillances critiques. Tester avec des relais locaux et des fichiers sans secrets. Voir le [modèle de menace](docs/security/threat-model.md) et les [tests réseau](docs/security/network.md).
+
+
+### Comparaison avant et après
+
+Signalez comme critique tout lancement du programme choisi sur l’hôte pendant la comparaison ou toute sortie Internet de la page locale. Signalez comme élevé un accès encore possible présenté comme bloqué, un score affiché après interruption ou un test externe sans confirmation. Les mesures de la comparaison sont décrites dans le [modèle de menace](docs/security/threat-model.md).

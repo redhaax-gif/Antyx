@@ -184,7 +184,7 @@ private:
         refreshAct_ = mkAct("refreshState", QStringLiteral("Actualiser"),
             QStringLiteral("Actualiser l'état réel détecté sur la machine."), true);
         isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
-        privacyCheckAct_ = mkAct("privacyCheck", QStringLiteral("Tester la confidentialité"),
+        privacyCheckAct_ = mkAct("privacyCheck", QStringLiteral("Comparer la confidentialité"),
             linuxDiagAvail
                 ? QStringLiteral("Exécuter le contrôle local hors ligne de confidentialité Firefox et choisir un test externe facultatif.")
                 : QStringLiteral("Disponible uniquement sous Linux."),
@@ -200,12 +200,13 @@ private:
         menuBar()->addMenu(QStringLiteral("Affichage"))->addAction(refreshAct_);
 
         auto* toolsMenu = menuBar()->addMenu(QStringLiteral("Outils"));
-        toolsMenu->addAction(launchBoxAct_);
-        toolsMenu->addSeparator();
-        toolsMenu->addAction(auditCenterAct_);
-        toolsMenu->addAction(isolationCheckAct_);
+        toolsMenu->setObjectName("toolsMenu");
+#if defined(Q_OS_LINUX)
         toolsMenu->addAction(privacyCheckAct_);
+#else
+        toolsMenu->addAction(launchBoxAct_);
         toolsMenu->addAction(sandboxieStatusAct_);
+#endif
         toolsMenu->addSeparator();
         toolsMenu->addAction(QStringLiteral("Effacer le journal"), this, [this] { journal_->clear(); });
 
@@ -301,6 +302,12 @@ private:
         bannerRow->addLayout(statusCol, 1);
 
 #if defined(Q_OS_LINUX)
+        auto* compare = new QPushButton(QStringLiteral("Comparer avant / après"), banner);
+        compare->setObjectName("runPrivacyBtn");
+        compare->setToolTip(privacyCheckAct_->toolTip());
+        connect(compare, &QPushButton::clicked, this, [this] { privacyCheckAct_->trigger(); });
+        bannerRow->addWidget(compare);
+        permissionsSummary_->setWordWrap(true);
         rootLayout->addWidget(banner);
 
         mainTabs_ = new QTabWidget(rootWidget);
@@ -337,21 +344,9 @@ private:
         search_->setObjectName(QStringLiteral("search"));
         search_->setPlaceholderText(QStringLiteral("Filtrer l'état…"));
         search_->setClearButtonEnabled(true);
-        auto* auditBtn = new QPushButton(QStringLiteral("Centre d’audit"), activityPage);
-        auditBtn->setObjectName(QStringLiteral("runAuditBtn"));
-        connect(auditBtn, &QPushButton::clicked, this, [this] { auditCenterAct_->trigger(); });
-        auto* diagBtn = new QPushButton(QStringLiteral("Tester l’isolation"), activityPage);
-        diagBtn->setObjectName(QStringLiteral("runDiagBtn"));
-        connect(diagBtn, &QPushButton::clicked, this, [this] { isolationCheckAct_->trigger(); });
-        auto* privBtn = new QPushButton(QStringLiteral("Tester la confidentialité"), activityPage);
-        privBtn->setObjectName(QStringLiteral("runPrivacyBtn"));
-        connect(privBtn, &QPushButton::clicked, this, [this] { privacyCheckAct_->trigger(); });
         auto* refBtn = new QPushButton(QStringLiteral("Actualiser"), activityPage);
         connect(refBtn, &QPushButton::clicked, this, [this] { refreshRealState(); });
         actTop->addWidget(search_, 1);
-        actTop->addWidget(auditBtn);
-        actTop->addWidget(diagBtn);
-        actTop->addWidget(privBtn);
         actTop->addWidget(refBtn);
         actLayout->addLayout(actTop);
 
@@ -383,7 +378,7 @@ private:
         actLayout->addWidget(journal_, 1);
 
         mainTabs_->addTab(launchScroll, QStringLiteral("Lancer"));
-        mainTabs_->addTab(activityPage, QStringLiteral("Journal et diagnostic"));
+        mainTabs_->addTab(activityPage, QStringLiteral("Activité"));
         rootLayout->addWidget(mainTabs_, 1);
 #else
         primaryLaunchBtn_ = new QPushButton(QStringLiteral("Lancer en boîte"), banner);
@@ -613,7 +608,7 @@ private:
                     [this] { auditCenterAct_->trigger(); },
                     [this]() -> std::optional<QString> {
                         return appDialog_ ? appDialog_->selectedAuditRoute() : std::nullopt;
-                    });
+                    }, [this] { privacyDialog_->close(); isolationCheckAct_->trigger(); });
             }
             privacyDialog_->show();
             privacyDialog_->raise();

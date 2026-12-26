@@ -41,35 +41,114 @@ def scope(provider):
     return (host,), checks
 
 
+_ERROR_OR_INTERSTITIAL = re.compile(
+    r'(?:having trouble finding that site|unable to connect|secure connection failed|'
+    r'server not found|PR_CONNECT_RESET_ERROR|NS_ERROR_|'
+    r'just a moment\.\.\.|checking your browser|enable javascript and cookies to continue|'
+    r'^\s*(?:403\s+forbidden|502\s+bad gateway|503\s+service unavailable|access denied)\s*$)',
+    re.I | re.M,
+)
+
+_SEP = r'(?:[ \t]*[:\-–—]?[ \t]+|[ \t]*:?[ \t]*\n[ \t]*(?:\n[ \t]*)?)'
+
+
+def _url_matches_site(actual, host, path):
+    if not isinstance(actual, str):
+        return False
+    norm = actual.strip()
+    url = 'https://' + host + path
+    allowed = {url, url[:-1]} if path == '/' else {url, url + '/'}
+    return norm in allowed
+
+
+def _is_stale_page(prev_url, prev_content, actual, content):
+    norm_actual = actual.strip() if isinstance(actual, str) else ''
+    if not norm_actual:
+        return True
+    if prev_url and norm_actual == prev_url:
+        return True
+    if prev_content and content and content == prev_content:
+        return True
+    return False
+
+
+def _extract_valid_ips(text, label_pattern):
+    found = []
+    expr = r'^[ \t]*' + label_pattern + _SEP + r'([a-f0-9:.]+)(?=[ \t,;)\]]|$)'
+    for match in re.finditer(expr, text, re.I | re.M):
+        token = match[1].rstrip('.')
+        try:
+            address = ipaddress.ip_address(token)
+        except ValueError:
+            continue
+        if not address.is_unspecified:
+            found.append(address)
+    return found
+
+
 def web_observations(provider, actual, text):
     host, path, checks = SITES[provider]
-    url = 'https://' + host + path
     result = dict.fromkeys(checks, 'unknown')
-    # A redirect, browser error, pending placeholder or translated label is not
-    # proof. Do not copy literal IPs, resolutions or hashes into the results.
-    if actual not in ({url, url[:-1]} if path == '/' else {url}):
+    # A redirect, browser error, interstitial, pending placeholder or ambiguous
+    # label is not proof. Never copy literal IPs, resolutions or hashes.
+    if not _url_matches_site(actual, host, path):
         return result
-    for key, pattern in (
-            ('ip', r'(?:your )?ip(?: address)?'),
-            ('webrtc', r'webrtc(?: ip(?: address)?)?'),
-            ('dns', r'dns(?: server)?')):
-        if key not in checks:
-            continue
-        for match in re.finditer(r'^[ \t]*' + pattern + r':?[ \t\r\n]+([a-f0-9:.]+)(?=\s|$)', text, re.I | re.M):
-            try:
-                address = ipaddress.ip_address(match[1])
-            except ValueError:
+    if not isinstance(text, str) or not text.strip():
+        return result
+    norm_text = text.replace('\u00a0', ' ').replace('\u202f', ' ').replace('\r\n', '\n').replace('\r', '\n')
+    if _ERROR_OR_INTERSTITIAL.search(norm_text):
+        return result
+
+    if 'ip' in checks:
+        ip_label = r'(?:(?:your|my|public)[ \t]+)?(?:ipv[46]|ip)(?:[ \t]+address)?'
+        if _extract_valid_ips(norm_text, ip_label):
+            result['ip'] = 'visible'
+
+    if 'webrtc' in checks:
+        webrtc_label = r'webrtc(?:[ \t]+(?:leak|detection|ip|address|test|status)){0,2}'
+        has_webrtc_ip = bool(_extract_valid_ips(norm_text, webrtc_label))
+        has_webrtc_off = bool(re.search(
+            r'^[ \t]*' + webrtc_label + _SEP +
+            r'(?:no[ \t]+(?:webrtc[ \t]+)?leak(?:s)?(?:[ \t]+detected)?|'
+            r'disabled|blocked|not[ \t]+supported|false)[ \t]*$',
+            norm_text, re.I | re.M,
+        ))
+        has_webrtc_neg = bool(re.search(
+            r'^[ \t]*' + webrtc_label + _SEP + r'(?:not[ \t]+(?:disabled|blocked)|true|enabled|active)\b',
+            norm_text, re.I | re.M,
+        ))
+        if has_webrtc_ip and not has_webrtc_off:
+            result['webrtc'] = 'visible'
+        elif has_webrtc_off and not has_webrtc_ip and not has_webrtc_neg:
+            result['webrtc'] = 'unreported'
+
+    if 'dns' in checks:
+        dns_label = r'(?:your[ \t]+)?dns(?:[ \t]+(?:address|server|servers|ip|detection|leak)){0,2}'
+        if _extract_valid_ips(norm_text, dns_label):
+            result['dns'] = 'visible'
+
+    if 'canvas' in checks:
+        canvas_label = r'canvas(?:[ \t]+(?:2d|hash|fingerprint|signature|id)){0,2}'
+        for m in re.finditer(
+                r'^[ \t]*' + canvas_label + _SEP + r'([a-f0-9]{16,128})(?=[ \t,;)\]]|$)',
+                norm_text, re.I | re.M):
+            sig = m[1].lower()
+            if sig.strip('0') == '':
                 continue
-            if not address.is_unspecified:
-                result[key] = 'visible'
+            if len(sig) >= 24 or any(ch.isdigit() for ch in sig):
+                result['canvas'] = 'signature'
                 break
-    if 'canvas' in checks and re.search(
-            r'^[ \t]*canvas(?: (?:hash|fingerprint))?:?\s+[a-f0-9]{24,128}(?=\s|$)', text, re.I | re.M):
-        result['canvas'] = 'signature'
-    if 'screen' in checks and re.search(
-            r'^[ \t]*(?:screen(?: resolution| size)?|resolution):?\s+[1-9]\d{2,4}[ \t]*[x×][ \t]*[1-9]\d{2,4}\b',
-            text, re.I | re.M):
-        result['screen'] = 'dimensions'
+
+    if 'screen' in checks:
+        screen_label = r'(?:(?:screen|display|viewport|window)(?:[ \t]+(?:resolution|size))?|resolution)'
+        for m in re.finditer(
+                r'^[ \t]*' + screen_label + _SEP + r'([1-9]\d{2,4})[ \t]*[x×*][ \t]*([1-9]\d{2,4})\b',
+                norm_text, re.I | re.M):
+            w, h = int(m[1]), int(m[2])
+            if 100 <= w <= 16384 and 100 <= h <= 16384:
+                result['screen'] = 'dimensions'
+                break
+
     return result
 
 
@@ -157,9 +236,13 @@ def observe(provider):
     else:
         host, path, _ = SITES[provider]
         pages = [(None, 'https://' + host + path)]
+    prev_url = ''
+    prev_content = ''
     for page, url in pages:
         key('Escape')
         key('l', True)
+        key('a', True)
+        key('BackSpace')
         root.clipboard_clear()
         root.clipboard_append(url)
         root.update()
@@ -177,13 +260,21 @@ def observe(provider):
             except tk.TclError:
                 return ''
         content = selected('a')
-        actual = selected('l')
+        actual = selected('l').strip()
+        stale = _is_stale_page(prev_url, prev_content, actual, content)
+        if not stale:
+            prev_url = actual
+            prev_content = content
         if page is None:
-            for field, status in web_observations(provider, actual, content).items():
+            unavailable = (stale or not content.strip() or not _url_matches_site(actual, host, path)
+                           or _ERROR_OR_INTERSTITIAL.search(content))
+            obs = (dict.fromkeys(SITES[provider][2], 'error') if unavailable
+                   else web_observations(provider, actual, content))
+            for field, status in obs.items():
                 print(field, status, flush=True)
             return 0
         status = 'unknown'
-        if actual.removeprefix('https://') == url[8:] and 'BrowserLeaks' in content:
+        if not stale and actual.removeprefix('https://') == url[8:] and 'BrowserLeaks' in content:
             status = classify(page, content)
         print(page, status, flush=True)
     return 0
@@ -211,7 +302,7 @@ def main(provider):
                 row = observer.stdout.readline(128).decode('ascii', 'ignore').strip().split()
                 if len(row) != 2 or row[0] != page or row[1] not in (
                         'unknown','visible','disabled','geo-off','denied','gpc','unused',
-                        'signature','cores','error','dimensions'):
+                        'signature','cores','error','dimensions','unreported'):
                     break
                 outcome.append(row)
                 print('CHECK', *row, flush=True)

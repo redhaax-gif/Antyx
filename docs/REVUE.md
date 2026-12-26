@@ -29,6 +29,10 @@ Le point le plus utile à vérifier avant de lancer une application est la route
 
 Antyx conserve son réseau Linux isolé et sa passerelle. Il utilise **un seul relais à la fois**. La relève ordonnée change de relais en cas de panne. **Premier relais uniquement** empêche cette bascule, y compris au démarrage. Aucun mode ne construit une chaîne de plusieurs sauts. La résolution par le relais reste obligatoire en SOCKS5. Le masquage des domaines est limité à l’affichage et conserve les compteurs d’activité.
 
+## Comparaison avant et après
+
+Le contrôle local réunit cinq accès du système et quatorze observations Firefox. Le tableau montre les différences sans mélanger les deux périmètres. Un fichier inaccessible dans la boîte renseigne sur l’isolation du processus. Une API présente renseigne sur les possibilités d’une page. Aucun de ces résultats ne prouve qu’un transfert vers Internet a eu lieu.
+
 ## Mesures externes
 
 Le [guide](GUIDE.md#comparer-avec-un-site-externe) décrit les cinq services. Un test demande un accord pour une destination et une route, crée un profil Firefox jetable puis le détruit. Les quatre nouveaux parcours ont été essayés sur Linux Mint en connexion filtrée. Une page accessible peut produire zéro résultat interprétable si les dépendances sont bloquées ou les libellés inconnus. Antyx n’ouvre pas d’autres domaines pour améliorer ce chiffre.

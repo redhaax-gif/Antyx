@@ -80,3 +80,12 @@ hôte. Les propriétés de ce lanceur ne s’appliquent pas aux boîtes Sandboxi
 Le fichier de relais et les réponses SOCKS5 sont des entrées non fiables. Les relais sont choisis par l’utilisateur, sans authentification ni chiffrement du protocole SOCKS5. Un relais connaît l’adresse de son client, la destination demandée et les volumes. Il peut mentir sur sa disponibilité ou sur sa résolution DNS. Le chiffrement et la validation du certificat de destination restent à la charge de l’application. Une sonde de négociation ne teste pas le trajet de bout en bout.
 
 La passerelle hôte reçoit la liste par environnement. La boîte ne reçoit que son point de communication local. Les processus privilégiés ou du même utilisateur sur l’hôte peuvent accéder à des métadonnées sensibles. Le changement de relais ne réinitialise pas les cookies ni l’identité de session. Les destinations peuvent corréler deux adresses de sortie. Le coupe-circuit agit à la détection de la panne, sans annuler les données déjà transmises.
+
+
+## Comparaison locale des accès et du navigateur
+
+Le programme de référence exécuté sur le PC est une sonde Python fixe fournie avec Antyx. Elle reçoit uniquement le chemin d’un témoin créé par le test et un port de boucle locale. Le programme sélectionné par l’utilisateur n’est jamais exécuté sur l’hôte pour servir de référence. Les deux Firefox restent isolés du réseau, même celui sans préférences de durcissement.
+
+Les risques comprennent une réponse d’une ancienne fenêtre, un premier passage incomplet, une absence de témoin et la confusion entre une fonction accessible et une fuite. Le nonce de la page, la validation des deux relevés, les contrôles positifs du PC et les libellés de couverture limitent ces erreurs. Tout accès du PC encore visible à la sonde après isolation entraîne une alerte. Hypothèse de confiance inchangée pour le compte local, les outils système et le serveur graphique.
+
+Les pages des services externes restent non fiables. Les résultats dépendent de leur mise en page, de leur langue et du chargement des ressources permises. Les catégories déclarées ne modifient jamais la note de la page locale. L’adresse IP publique peut être visible du service dès la connexion, même si aucune mesure n’est lisible dans Antyx.

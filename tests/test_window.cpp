@@ -162,8 +162,10 @@ int main(int argc, char **argv)
     VERIFIER(centreAudit->isEnabled(), "Centre d'audit indisponible sous Linux");
     VERIFIER(fenetre.findChild<QPushButton *>("runPrivacyBtn") != nullptr,
              "Bouton Tester confidentialité absent");
-    VERIFIER(fenetre.findChild<QPushButton *>("runAuditBtn") != nullptr,
-             "Bouton Centre d'audit absent");
+    auto *tools = fenetre.findChild<QMenu*>("toolsMenu");
+    VERIFIER(tools && tools->actions().size() == 3 && tools->actions().first() == confidentialite
+             && !fenetre.findChild<QPushButton*>("runAuditBtn") && !fenetre.findChild<QPushButton*>("runDiagBtn"),
+             "Les actions dupliquées encombrent encore le lanceur");
     VERIFIER(!sandboxie->isEnabled(), "Diagnostic Sandboxie activé sous Linux");
 
     // Validation du Centre d'audit : parseur JSON, suspension score critique, filtres, régression et exports.
@@ -389,6 +391,9 @@ int main(int argc, char **argv)
 
     // Vérification pure du parseur JSON et des verdicts BrowserLeaks (sans lancer de processus).
     {
+        VERIFIER(!antyx::Comparison::parse("{}"), "Mesure incomplète acceptée");
+        VERIFIER(!antyx::Comparison::parse(R"({"before":"0000000000","after":"1111111111"})"),
+                 "Score sans témoins accepté");
         PrivacyCheckDialog::OnlineResults report;
         QByteArray batch;
         for (int i = 0; i < 5000; ++i) batch += "EVENT DENY invalid 0 0\n";
@@ -406,6 +411,11 @@ int main(int argc, char **argv)
         PrivacyCheckDialog::OnlineResults invalid;
         invalid.append(QByteArray(513, 'x'));
         VERIFIER(invalid.malformed && invalid.partial.isEmpty(), "Ligne démesurée conservée");
+        PrivacyCheckDialog::OnlineResults browserScan;
+        browserScan.provider = "browserscan";
+        browserScan.append("CHECK ip unknown\nCHECK webrtc unreported\nCHECK canvas unknown\nCHECK screen dimensions\n");
+        VERIFIER(browserScan.complete() && browserScan.interpreted() == 2 && browserScan.unknown == 2,
+                 "Déclaration WebRTC du site perdue");
         PrivacyCheckDialog::OnlineResults whoer;
         whoer.provider = "whoer";
         whoer.append("READY\nEVENT DENY invalid 0 0\nEVENT ALLOW whoer.net 0 0\n"
@@ -422,13 +432,12 @@ int main(int argc, char **argv)
         PrivacyCheckDialog consent(nullptr, {}, {}, []() -> std::optional<QString> {
             return QString("127.0.0.1:1024");
         });
-        auto* selector = consent.findChild<QComboBox*>("privacyProvider");
-        auto* verify = consent.findChild<QPushButton*>("privacyOnlineBtn");
-        VERIFIER(selector && selector->count() == 5 && verify, "Choix du site absent");
+        auto* sites = consent.findChild<QMenu*>("privacySites");
+        VERIFIER(sites && sites->actions().size() == 5, "Choix du site absent");
         const QStringList hosts{"browserleaks.com", "ipleak.net", "www.browserscan.net",
                                 "pixelscan.net/fingerprint-check", "whoer.net"};
         for (int i = 0; i < hosts.size(); ++i) {
-            selector->setCurrentIndex(i);
+            auto* verify = sites->actions().at(i);
             bool confirmed = false;
             QTimer::singleShot(0, &consent, [&] {
                 auto* question = consent.findChild<QMessageBox*>();
@@ -438,16 +447,16 @@ int main(int argc, char **argv)
                     && !question->text().contains("127.0.0.1");
                 question->reject();
             });
-            verify->click();
+            verify->trigger();
             VERIFIER(confirmed && consent.currentState() == "idle", "Consentement absent ou refus ignoré");
         }
 #endif
         PrivacyCheckDialog invalidRoute(nullptr, {}, {}, []() -> std::optional<QString> {
             return std::nullopt;
         });
-        auto *online = invalidRoute.findChild<QPushButton *>("privacyOnlineBtn");
+        auto *online = invalidRoute.findChild<QAction *>("site_browserleaks");
         VERIFIER(online, "Action de test externe absente");
-        online->click();
+        online->trigger();
         VERIFIER(invalidRoute.currentState() == "error", "Test externe non refusé sans route valide");
         QList<PrivacyCheckDialog::LocalCheck> parsed;
         VERIFIER(PrivacyCheckDialog::parseLocalJson(
@@ -599,7 +608,7 @@ int main(int argc, char **argv)
             if (st == "done" || st == "error" || st == "stopped")
                 bouclePriv.quit();
         });
-        limPriv.start(45000);
+        limPriv.start(95000);
         pollPriv.start(100);
         bouclePriv.exec();
         pollPriv.stop();
@@ -607,11 +616,32 @@ int main(int argc, char **argv)
         VERIFIER(limPriv.isActive(), "Scan local confidentialité expiré");
         VERIFIER(privStatus->property("state").toString() == "done",
                  "Scan local confidentialité non concluant :" << privStatus->text());
-        VERIFIER(scoreLbl->text().contains("Protections Firefox :"),
+        VERIFIER(scoreLbl->text().contains("Protections Firefox") && scoreLbl->text().contains("→") && scoreLbl->text().contains("5/5"),
                  "Score Protections Firefox absent :" << scoreLbl->text());
-        VERIFIER(privTree->topLevelItemCount() >= 6,
+        VERIFIER(privTree->topLevelItemCount() == 19 && privTree->columnCount() == 4,
                  "Nombre de contrôles insuffisant :" << privTree->topLevelItemCount());
 
+        VERIFIER(privDlg->findChild<QAction*>("openAudit") && privDlg->findChild<QAction*>("openIsolation"),
+                 "Les autres diagnostics doivent rester disponibles");
+        auto* note = privDlg->findChild<QLabel*>("privacyDetail");
+        for (int i = 0; i < privTree->topLevelItemCount(); ++i) {
+            auto* row = privTree->topLevelItem(i);
+            privTree->setCurrentItem(row);
+            VERIFIER(!row->text(1).isEmpty() && !row->text(2).isEmpty() && !row->text(3).isEmpty()
+                     && note && note->text().size() > 45, "Mesure ou explication manquante");
+        }
+        privTree->setCurrentItem(privTree->topLevelItem(0));
+        privTree->scrollToTop();
+        QApplication::processEvents();
+        const auto compact = qEnvironmentVariable("ANTYX_COMPACT_SCREENSHOT");
+        if (!compact.isEmpty()) {
+            const auto prior = privDlg->size();
+            privDlg->resize(580, 465);
+            QApplication::processEvents();
+            VERIFIER(privDlg->grab().save(compact, "PNG"), "Capture compacte impossible");
+            privDlg->resize(prior);
+            QApplication::processEvents();
+        }
         const QString capPriv = qEnvironmentVariable("ANTYX_PRIVACY_SCREENSHOT");
         if (!capPriv.isEmpty()) {
             VERIFIER(privDlg->grab().save(capPriv, "PNG"),
