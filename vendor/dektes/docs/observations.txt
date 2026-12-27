@@ -1,5 +1,5 @@
 @Route et résolution
-BISPW|Réseau|Prioritaire|Adresse de sortie IPv4|Comparer l’adresse reçue par le serveur à la sortie attendue si elle est connue. La masquer par défaut.
+BISPW|Réseau|Prioritaire|Adresse de sortie IPv4|Comparer l’adresse reçue par le serveur à la sortie attendue si elle est connue. Adresse visible à l’écran et exclue de l’export.
 BIW|Réseau|Prioritaire|Adresse de sortie IPv6|Utiliser une destination IPv6 dédiée. Distinguer une route absente du respect d’une interdiction.
 BI|Réseau|Extension|Famille choisie en double pile|Comparer la famille du premier contact et les tests séparés IPv4 et IPv6.
 BISPW|Réseau|Prioritaire|Résolveurs DNS observés|Consigner les résolveurs récursifs vus par le DNS faisant autorité. Une chaîne de relais reste possible.
@@ -79,7 +79,7 @@ BSPW|Page|Prioritaire|Lecture des pixels Canvas|Comparer une couleur synthétiqu
 BW|Page|Extension|Export d’un Canvas|Distinguer export possible, refus, résultat vide ou modifié. Ne pas enregistrer l’image.
 BP|Comparaison|Prioritaire|Stabilité du rendu Canvas|Comparer localement deux lectures puis deux sessions. Ne restituer que la relation observée.
 BSPW|Page|Prioritaire|WebGL et WebGL 2|Vérifier séparément la création des contextes et les erreurs éventuelles.
-BSPW|Page|Prioritaire|Informations sur le rendu graphique|Vérifier si le moteur livre des noms détaillés ou génériques. Masquer les chaînes par défaut.
+BSPW|Page|Prioritaire|Informations sur le rendu graphique|Vérifier si le moteur livre des noms détaillés ou génériques. Afficher la chaîne fournie par le navigateur.
 BW|Page|Extension|Extensions graphiques|Comparer le nombre et les groupes de capacités disponibles sans publier de liste unique.
 B|Page|Extension|Limites et précision WebGL|Résumer les tailles et précisions annoncées. Distinguer rendu logiciel et matériel lorsque prouvé.
 BS|Page|Extension|Adaptateur WebGPU|Séparer API absente, adaptateur non obtenu et adaptateur accessible.
@@ -95,8 +95,8 @@ B|Page|Extension|Paramètres audio|Afficher la fréquence d’échantillonnage e
 SPW|Comparaison|Extension|Stabilité du calcul audio|Comparer deux résultats en mémoire et jeter immédiatement les échantillons.
 B|Page|Extension|Formats audio|Vérifier les familles de codecs déclarées sans récupérer de fichier distant.
 B|Page|Extension|Formats vidéo|Vérifier les capacités déclarées pour des formats courants sans décoder de média personnel.
-B|Page|Extension|Synthèse vocale|Vérifier si le nombre de voix est accessible sans conserver les noms ni prononcer de texte.
-BS|Permission|Prioritaire|Périphériques multimédias|Indiquer les catégories visibles sans autorisation et si des libellés sont fournis, jamais les noms ou identifiants.
+B|Page|Extension|Synthèse vocale|Vérifier si le nombre de voix est accessible et afficher les noms disponibles sans prononcer de texte.
+BS|Permission|Prioritaire|Périphériques multimédias|Indiquer les catégories visibles sans autorisation et les libellés fournis, sans identifiants.
 BS|Permission|Prioritaire|Microphone|Distinguer API, état de permission et ouverture effective. Aucun enregistrement.
 BS|Permission|Prioritaire|Caméra|Distinguer accès potentiellement autorisé et capture effective. Ne pas activer la caméra.
 BI|Permission|Prioritaire|Position précise|Lire l’état de permission si disponible. Ne demander aucune coordonnée.

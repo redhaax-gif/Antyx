@@ -1,6 +1,6 @@
 'use strict';
 
-window.scanMedia = async function (put) {
+window.scanMedia = async function (put, {displayDetails=false}={}) {
   function safePut(id, val, state) {
     try {
       put(id, String(val), state);
@@ -203,9 +203,9 @@ window.scanMedia = async function (put) {
       const baseRenderer = gl.getParameter(gl.RENDERER);
       const detailed = typeof unmasked === 'string' && unmasked.trim().length > 0;
       if (detailed) {
-        safePut(76, 'Chaînes détaillées exposées (masquées)', 'visible');
+        safePut(76, displayDetails ? unmasked : 'Chaînes détaillées exposées (masquées)', 'visible');
       } else if (typeof baseRenderer === 'string' && baseRenderer.trim().length > 0) {
-        safePut(76, 'Chaînes génériques uniquement', 'info');
+        safePut(76, displayDetails ? baseRenderer : 'Chaînes génériques uniquement', 'info');
       } else {
         safePut(76, 'Informations de rendu non exposées', 'info');
       }
@@ -512,7 +512,8 @@ window.scanMedia = async function (put) {
     } else {
       const voices = window.speechSynthesis.getVoices();
       const n = Array.isArray(voices) ? voices.length : 0;
-      safePut(91, n > 0 ? n + ' voix déclarées (noms masqués)' : 'API présente, 0 voix listée', n > 0 ? 'visible' : 'info');
+      const names = displayDetails && n ? voices.map(v => v.name).filter(Boolean).join(', ') : '';
+      safePut(91, n > 0 ? n + ' voix déclarées' + (names ? ' · ' + names : '') : 'API présente, 0 voix listée', n > 0 ? 'visible' : 'info');
     }
   } catch (_) {
     safePut(91, 'Indéterminé', 'unknown');
@@ -526,10 +527,12 @@ window.scanMedia = async function (put) {
       const devs = await withTimeout(navigator.mediaDevices.enumerateDevices(), 1200);
       const kinds = new Set();
       let labeled = false;
+      const labels = [];
       for (let i = 0; i < devs.length; i += 1) {
         if (devs[i] && devs[i].kind) kinds.add(devs[i].kind);
         if (devs[i] && typeof devs[i].label === 'string' && devs[i].label.trim().length > 0) {
           labeled = true;
+          if (displayDetails) labels.push(devs[i].label);
         }
       }
       if (kinds.size === 0) {
@@ -537,7 +540,7 @@ window.scanMedia = async function (put) {
       } else {
         safePut(
           92,
-          kinds.size + ' catégories, ' + (labeled ? 'libellés exposés' : 'libellés masqués'),
+          kinds.size + ' catégories, ' + (labeled ? labels.join(', ') || 'libellés exposés' : 'libellés non fournis par le navigateur'),
           labeled ? 'visible' : 'info'
         );
       }

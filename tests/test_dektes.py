@@ -1,4 +1,5 @@
 """Integration with native Mint Firefox, no Internet necessary."""
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -76,6 +77,26 @@ class Dektes(unittest.TestCase):
                 self.assertIn('test.dnscheck.tools',rows[3][col][1])
                 self.assertEqual(rows[119][col][0],'info')
             self.assertIn('WebRTC indisponible',rows[9][2][1])
+
+    @unittest.skipUnless(os.getenv('ANTYX_TEST_DIRECT_LIVE')=='yes','requires consent to external IP, DNS and WebRTC tests')
+    def test_visible_addresses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            extract(Path(tmp))
+            env={'ANTYX_DEKTES':'1','ANTYX_MEASURE':'network','PATH':'/usr/bin:/bin'}
+            result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','--direct','/usr/lib/firefox/firefox'],
+                          env=env,cwd=tmp,timeout=185,stdout=sp.PIPE)
+            self.assertEqual(result.returncode,0)
+            rows=[json.loads(line[4:]) for line in result.stdout.splitlines() if line.startswith(b'ROW ')]
+            self.assertEqual([row[0] for row in rows],list(range(127)))
+            for col in (1,2):
+                self.assertTrue(any(rows[i][col][0]=='visible' for i in (0,1)))
+                for i in (0,1,3,9):
+                    state,value=rows[i][col]
+                    if state=='visible':
+                        try:
+                            ipaddress.ip_address(value.split(' · ')[0])
+                        except ValueError:
+                            raise AssertionError(f'Adresse absente du contrôle {i+1}') from None
 
     def check_session(self,tmp,env,tls=False):
         result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','/usr/lib/firefox/firefox'],

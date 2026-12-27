@@ -674,8 +674,6 @@ def measure_dektes(target, tmp, gateway, endpoint, pending, direct=False):
                         return 69
                     if not direct and report.get('live') and row[0] == 'unknown':
                         row[1] = network_limit(index + 1, allowed) or row[1]
-                    if index in (0, 1, 3, 9) and row[0] == 'visible':
-                        row[1] = 'Adresse masquée'
             for i, pair in enumerate(zip(report['before'], report['after'])):
                 if not _write_stdout_line('ROW ' + json.dumps([i, *pair])):
                     return 69

@@ -30,7 +30,7 @@ $('live').onchange=()=>{
   if(active&&!$('full').checked)$('full').click()
   $('ipField').hidden=localMode&&!active
   if($('ipField').hidden)$('ip').value=''
-  $('intro').textContent=active?'Mesurez les sorties de ce navigateur. Les adresses sont masquées à l’écran et exclues de l’export. Les vérifications locales sont présélectionnées. Faites deux passages pour comparer les résultats.':initialIntro
+  $('intro').textContent=active?'Mesurez les sorties de ce navigateur. Les adresses sont visibles à l’écran et exclues de l’export. Les vérifications locales sont présélectionnées. Faites deux passages pour comparer les résultats.':initialIntro
 }
 
 $('full').onchange=()=>{
@@ -47,7 +47,7 @@ $('about').onclick=()=>$('help').showModal()
 const groups=[...new Set(catalogue.map(x=>x.group))]
 const fold=x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
 const valid=s=>typeof s==='string'&&Object.hasOwn(labels,s)
-let current,base,changed=new Set(),showIP=false
+let current,base,changed=new Set(),showIP=true
 const reduced=results=>({version:1,states:catalogue.map(({id})=>results[id].state)})
 function parseReport(str){
   const r=JSON.parse(str)
@@ -80,9 +80,9 @@ function render(){
       d.append(s)
       if(v?.proof)d.append(el('p','Laboratoire uniquement · '+v.proof,'proofNote'))
       if(changed.has(x.id))d.append(el('p','Changement · '+labels[base[x.id].state]+' → '+labels[v.state]+(base[x.id].state===v.state?' (valeur différente)':'')))
-      if(changed.has(x.id)&&![1,2,4,10].includes(x.id)&&base[x.id].value!==undefined)
+      if(changed.has(x.id)&&(showIP||![1,2,4,10].includes(x.id))&&base[x.id].value!==undefined)
         d.append(el('p','Première analyse · '+base[x.id].value))
-      if(sensitive){
+      if(sensitive||([1,2,4,10].includes(x.id)&&base?.[x.id].state==='visible')){
         const toggle=el('button',showIP?'Masquer les adresses':'Afficher les adresses')
         toggle.onclick=()=>{showIP=!showIP;render()}
         d.append(toggle)
@@ -215,7 +215,7 @@ async function scan(){
     let done=false
     const put=(id,value,state)=>{if(!done&&valid(state))results[id]={value:String(value),state,unconfirmed:value==='Erreur ou délai dépassé'}}
     let timer
-    const tasks=[repeatBrowser,scanMedia,scanStorage,scanNetwork,scanOptions,localChannel,...(backend?[scanProbes,scanPartition]:[])].map(fn=>Promise.resolve().then(()=>fn(put,expected)))
+    const tasks=[repeatBrowser,()=>scanMedia(put,{displayDetails:true}),scanStorage,scanNetwork,scanOptions,localChannel,...(backend?[scanProbes,scanPartition]:[])].map(fn=>Promise.resolve().then(()=>fn(put,expected)))
     if(extended&&!live)tasks.push(checkControls(evidence))
     const remote={}
     const record=(id,value,state)=>{remote[id]={value,state}}
@@ -266,7 +266,6 @@ async function scan(){
     done=true
     if(extended&&!live)showProof(results,evidence)
     current=results
-    showIP=false
     $('search').value=$('filter').value=''
     summary()
     render()
@@ -286,7 +285,7 @@ $('run').onclick=scan
 $('reset').onclick=()=>{
   base=current=null
   changed.clear()
-  showIP=false
+  showIP=true
   $('ip').value=$('search').value=$('filter').value=$('status').textContent=''
   $('balance').hidden=true
   $('counts').replaceChildren()
