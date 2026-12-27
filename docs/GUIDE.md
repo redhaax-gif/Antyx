@@ -20,11 +20,21 @@ script de démarrage ou d’un accès Internet peuvent échouer. Les fichiers
 `.desktop` et les commandes avec arguments ne sont pas pris en charge.
 
 **La session est temporaire.** Le profil Firefox créé pour la boîte est jetable
-et durci (proxy local forcé, pas de bascule directe, préchargement DNS, DoH/TRR,
+et durci (proxy local forcé en mode filtré, pas de bascule directe, préchargement DNS, DoH/TRR,
 portail captif et télémétrie désactivés). Les fichiers créés dans la boîte
 disparaissent quand on l’arrête. Utilisez **Arrêter** ou fermez l’application.
 N’y confiez pas de données sensibles. Le processus Qt et le serveur Xephyr
 utilisent le bureau hôte. La boîte ne protège pas contre un hôte compromis.
+
+### Réseau direct sous Linux
+
+Choisissez une application, puis **Réseau direct**. Cliquez sur **Démarrer** et confirmez **Autoriser cette session**. Antyx garde le profil temporaire, l’écran privé et le confinement du système de fichiers. À la fin de la session, le profil revient à **Hors ligne**.
+
+L’application partage les interfaces réseau du PC. Elle peut joindre Internet, le réseau local et les services de la machine, ouvrir des ports et recevoir des connexions selon les règles de Mint et du routeur. Antyx ne modifie ni le pare-feu, ni le NAT, ni les redirections de ports. Ce profil ne fournit aucun proxy, coupe-circuit ou journal des flux Antyx. Réservez-le aux applications de confiance.
+
+Pour utiliser Dektès sans liste de domaines, choisissez **Firefox**, **Réseau direct**, puis **Analyser avec Dektès**. Lisez la demande de confirmation avant d’accepter. Les deux profils utilisent les routes et DNS du PC. Les préférences du Firefox durci restent actives, notamment la désactivation de WebRTC.
+
+Le profil nécessite Landlock ABI 6 ou supérieur, sous Linux 64 bits x86-64, ARM64 ou RISC-V 64. Si la restriction des sockets Unix abstraits ne peut pas être appliquée, le lancement direct échoue. Le lancement ordinaire reste hors ligne par défaut.
 
 ### Autoriser des destinations sur Mint (et sortie SOCKS5 optionnelle)
 
@@ -127,7 +137,7 @@ Dektès est inclus dans Antyx. Il faut Node.js 22 dans `/usr/bin/node`, Firefox 
 
 **Interpréter les résultats.** « Exposé » indique une donnée lisible par la page. « Labo seul » indique une vérification par témoin local qui ne mesure pas votre sortie réelle. Les résultats incertains, non testés ou de laboratoire sont exclus du nombre de contrôles interprétables. L’absence de fenêtre peut influencer les résultats graphiques. Cette comparaison ne mesure ni votre profil personnel ni les accès système d’un autre logiciel.
 
-**Réseau.** Le serveur écoute sur la boucle locale privée de la boîte. Sur une connexion lente, les deux passages peuvent prendre jusqu’à 65 secondes chacun. Le mode local conserve les résultats « Labo seul ». En mode filtré, choisissez **Tester le réseau** pour interroger les services autorisés depuis les deux profils. **Local uniquement** conserve les témoins de laboratoire sans interroger ces services. Les noms possibles sont `api.ipify.org`, `api6.ipify.org`, `api64.ipify.org`, `api.ipquery.io` et `api.ipapi.is`. Aucun nom n’est ajouté automatiquement. Les sondes DNS et STUN sont lancées en mode réseau. Les noms aléatoires de dnscheck.tools ne sont pas autorisés par la liste exacte. La boîte ne fournit aucune sortie UDP directe pour STUN et le profil durci désactive WebRTC. Ces limitations peuvent produire des résultats incertains. Un résultat manquant ne prouve aucune protection.
+**Réseau.** Le serveur écoute sur 127.0.0.1. En réseau direct, cette boucle locale est partagée avec les autres processus du PC. Sur une connexion lente, les deux passages peuvent prendre jusqu’à 65 secondes chacun. Le mode local conserve les résultats « Labo seul ». En mode filtré, choisissez **Tester le réseau** pour interroger les services autorisés depuis les deux profils. **Local uniquement** conserve les témoins de laboratoire sans interroger ces services. Les noms possibles sont `api.ipify.org`, `api6.ipify.org`, `api64.ipify.org`, `api.ipquery.io` et `api.ipapi.is`. Aucun nom n’est ajouté automatiquement. Les sondes DNS et STUN sont lancées en mode réseau. En mode filtré, les noms aléatoires de dnscheck.tools ne sont pas autorisés par la liste exacte. La boîte ne fournit aucune sortie UDP directe pour STUN et le profil durci désactive WebRTC. Ces limitations peuvent produire des résultats incertains. Un résultat manquant ne prouve aucune protection.
 
 Les deux profils et le serveur se ferment à la fin de la mesure ou avec **Annuler**. Pour tester localement le paquet et la comparaison sur Mint, utilisez ces commandes depuis le dépôt.
 

@@ -100,12 +100,12 @@ public:
         });
     }
 
-    void begin(bool live) {
+    void begin(bool live, bool direct) {
         rows.clear(); protocol.clear(); invalid=false;
         grid->clear(); search->clear(); filter->setCurrentIndex(0);
         search->setEnabled(false); filter->setEnabled(false);
         summary->setText("Dektès   ·   Analyse en cours");
-        subtitle->setText(live ? "Deux passages sur la même route filtrée. Sur une connexion lente, comptez jusqu’à 65 secondes par passage." : "Analyse locale. Pour les mesures Internet, choisissez un profil filtré puis « Tester le réseau ».");
+        subtitle->setText(direct ? "Réseau direct · Deux passages par profil, sans filtre Antyx." : live ? "Deux passages sur la même route filtrée. Sur une connexion lente, comptez jusqu’à 65 secondes par passage." : "Analyse locale. Pour les mesures Internet, choisissez un profil filtré puis « Tester le réseau ».");
         detail->setPlainText("Les 127 contrôles apparaîtront à la fin de la comparaison.");
         closeBtn->setText("Annuler");
         progress->show();

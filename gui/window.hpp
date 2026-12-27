@@ -458,7 +458,7 @@ private:
         } else if (sessionRunning) {
             sessionBadge_->setText(QStringLiteral("Antyx — Session en cours"));
             sessionBadge_->setStyleSheet(QStringLiteral("font-size: 15px; font-weight: 600; color: #78d66b;"));
-            const QString netTxt = liveAllowedDomains_ > 0
+            const QString netTxt = appDialog_ && appDialog_->directProfile() ? QStringLiteral("Réseau direct sans filtre") : liveAllowedDomains_ > 0
                 ? QStringLiteral("HTTPS 443 (%1 dom.)").arg(liveAllowedDomains_)
                 : QStringLiteral("Réseau coupé");
             permissionsSummary_->setText(QStringLiteral(
@@ -472,7 +472,7 @@ private:
 
         const QString sessionNet = !sessionRunning
             ? QStringLiteral("Hors ligne")
-            : (liveAllowedDomains_ > 0
+            : (appDialog_ && appDialog_->directProfile() ? QStringLiteral("Direct sans filtre") : liveAllowedDomains_ > 0
                 ? QStringLiteral("HTTPS 443 (%1 dom.)").arg(liveAllowedDomains_)
                 : QStringLiteral("Coupé"));
         const QString activeLabel = (sessionRunning || sessionStarting)

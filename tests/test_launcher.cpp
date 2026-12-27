@@ -544,6 +544,30 @@ int main(int argc, char **argv)
         EXIGER(attendre("stopped"));
         EXIGER(allowList->count() == 0 && modeReseau->currentData().toString() == "offline");
     }
+    if (qEnvironmentVariableIntValue("ANTYX_TEST_DIRECT")==1) {
+        EXIGER(appDlg->selectCustomBinary("/usr/bin/xclock"));
+        modeReseau->setCurrentIndex(modeReseau->findData("direct"));
+        EXIGER(appDlg->directProfile() && !allowSection->isVisible());
+        for (bool accept : {false,true}) {
+            bool prompted=false;
+            QTimer::singleShot(0, &fenetre, [&] {
+                auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (box) {
+                    prompted=box->defaultButton()==box->button(QMessageBox::Cancel);
+                    box->button(accept ? QMessageBox::Yes : QMessageBox::Cancel)->click();
+                }
+            });
+            demarrer->click();
+            EXIGER(prompted);
+            if (!accept) EXIGER(!arreter->isEnabled());
+        }
+        EXIGER(attendre("running"));
+        EXIGER(statut->text().contains("réseau direct") && !netSection->isVisible());
+        arreter->click();
+        EXIGER(attendre("stopped"));
+        EXIGER(modeReseau->currentData()=="offline");
+        std::puts("Réseau direct, confirmation et remise à zéro vérifiés");
+    }
     EXIGER(dialogue && dialogue->close());
     QApplication::processEvents();
     EXIGER(!dialogue || !dialogue->isVisible());

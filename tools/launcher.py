@@ -534,7 +534,22 @@ def _drain_gateway(gateway, pending: bytes):
     return True, pending, eof
 
 
-def command(target, display, cookie, target_fd=None):
+def direct_guard():
+    """Keep host abstract Unix sockets (including X11) outside the shared IP network."""
+    child_guard()
+    # Linux Landlock ABI 6, 64-bit syscall numbers on these architectures.
+    if os.uname().machine not in ('x86_64', 'aarch64', 'riscv64') or ctypes.sizeof(ctypes.c_void_p) != 8:
+        os._exit(69)
+    if LIBC.syscall(444, None, 0, 1) < 6:
+        os._exit(69)
+    rules = (ctypes.c_uint64 * 3)(0, 0, 1)  # LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+    fd = LIBC.syscall(444, ctypes.byref(rules), ctypes.sizeof(rules), 0)
+    if fd < 0 or LIBC.prctl(38, 1, 0, 0, 0) != 0 or LIBC.syscall(446, fd, 0) != 0:
+        os._exit(69)
+    os.close(fd)
+
+
+def command(target, display, cookie, target_fd=None, *, direct=False):
     if isinstance(target, str):
         target = resolve_target(target)
     args = [
@@ -547,6 +562,11 @@ def command(target, display, cookie, target_fd=None):
         '--die-with-parent', '--new-session', '--clearenv',
         '--ro-bind', '/usr', '/usr',
     ]
+    if direct:
+        args.remove('--unshare-net')
+        args.extend(['--ro-bind', '/etc/resolv.conf', '/etc/resolv.conf',
+                     '--ro-bind-try', '/etc/ssl/certs', '/etc/ssl/certs',
+                     '--setenv', 'ANTYX_DIRECT', '1'])
     for path in ('/bin', '/lib', '/lib64'):
         if os.path.islink(path):
             args.extend(['--symlink', os.readlink(path), path])
@@ -563,8 +583,11 @@ def command(target, display, cookie, target_fd=None):
         args.extend(['--dir', '/run/antyx', '--ro-bind', src, target.sandbox_exe])
     if display is not None:
         sock = '/tmp/.X11-unix/X' + display
-        args.extend(['--ro-bind', sock, sock, '--ro-bind', str(cookie), '/run/auth',
-                     '--setenv', 'DISPLAY', ':' + display, '--setenv', 'XAUTHORITY', '/run/auth'])
+        # XCB first tries an abstract socket. Give the filesystem socket a
+        # private alias so the host Xephyr's abstract socket isn't selected.
+        alias = '29721' if direct else display
+        args.extend(['--ro-bind', sock, '/tmp/.X11-unix/X' + alias, '--ro-bind', str(cookie), '/run/auth',
+                     '--setenv', 'DISPLAY', ':' + alias, '--setenv', 'XAUTHORITY', '/run/auth'])
     args.extend([
         '--setenv', 'HOME', '/tmp/home',
         '--setenv', 'LANG', 'C.UTF-8',
@@ -599,24 +622,24 @@ def network_limit(control, allowed):
     return None
 
 
-def measure_dektes(target, tmp, gateway, endpoint, pending):
+def measure_dektes(target, tmp, gateway, endpoint, pending, direct=False):
     allowed = set(os.environ.get('ANTYX_ALLOW', '').lower().split(','))
     bundle = Path(__file__).with_name('dektes')
-    args = command(target, None, None)[:-2]
+    args = command(target, None, None, direct=direct)[:-2]
     args.extend(['--dir', '/run/antyx', '--ro-bind', str(bundle), '/run/antyx/dektes',
                  '--ro-bind', str(bundle / 'hosts'), '/etc/hosts',
                  '--ro-bind', str(bundle.parent / 'bridge.py'), '/run/antyx/bridge.py',
                  '--setenv', 'ANTYX_DEKTES', '1'])
-    live = gateway is not None and os.environ.get('ANTYX_MEASURE') == 'network'
+    live = (direct or gateway is not None) and os.environ.get('ANTYX_MEASURE') == 'network'
     if gateway:
         args.extend(['--ro-bind', str(endpoint), '/run/antyx/connect'])
-        if live:
-            args.extend(['--setenv', 'ANTYX_MEASURE', 'network'])
+    if live:
+        args.extend(['--setenv', 'ANTYX_MEASURE', 'network'])
     args.extend(['--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'])
     if not gateway:
-        args.append('--offline')
+        args.append('--direct' if direct else '--offline')
     child = sp.Popen(args, env={}, cwd=tmp, stdin=sp.DEVNULL, stdout=sp.PIPE,
-                     stderr=sp.DEVNULL, close_fds=True, preexec_fn=child_guard)
+                     stderr=sp.DEVNULL, close_fds=True, preexec_fn=direct_guard if direct else child_guard)
     try:
         if not _write_stdout_line('READY'):
             return 69
@@ -649,7 +672,7 @@ def measure_dektes(target, tmp, gateway, endpoint, pending):
                             row[0] not in ('visible','info','absent','blocked','skip','unknown','lab') or
                             not isinstance(row[1], str) or len(row[1]) > 512):
                         return 69
-                    if report.get('live') and row[0] == 'unknown':
+                    if not direct and report.get('live') and row[0] == 'unknown':
                         row[1] = network_limit(index + 1, allowed) or row[1]
                     if index in (0, 1, 3, 9) and row[0] == 'visible':
                         row[1] = 'Adresse masquée'
@@ -662,11 +685,14 @@ def measure_dektes(target, tmp, gateway, endpoint, pending):
         stop(child)
 
 
-def run(raw_arg, on_display=None):
+def run(raw_arg, on_display=None, *, direct=False):
     dektes = os.environ.get('ANTYX_DEKTES') == '1'
     if dektes and raw_arg != '/usr/lib/firefox/firefox':
         return 69
     allow = os.environ.get('ANTYX_ALLOW', '')
+    if direct and (allow or 'ANTYX_SOCKS5' in os.environ or 'ANTYX_PROXY_APP' in os.environ
+                   or (dektes and os.environ.get('ANTYX_MEASURE') != 'network')):
+        return 69
     gateway_env = {'ANTYX_ALLOW': allow}
     if dektes and allow and os.environ.get('ANTYX_MEASURE') == 'network':
         gateway_env['ANTYX_DEKTES'] = '1'
@@ -728,8 +754,8 @@ def run(raw_arg, on_display=None):
                     pending = b''
                 if dektes:
                     return measure_dektes(target, tmp, gateway, endpoint if gateway else None,
-                                          pending if gateway else b'')
-                title = target.label + (' — isolé (filtré)' if allow else ' — isolé')
+                                          pending if gateway else b'', direct=direct)
+                title = target.label + (' — réseau direct' if direct else ' — isolé (filtré)' if allow else ' — isolé')
                 server = sp.Popen(['/usr/bin/Xephyr', '-displayfd', '1', '-auth', str(cookie),
                                    '-screen', size, '-resizeable', '-nolisten', 'tcp', '-noreset',
                                    '-no-host-grab', '-extension', 'MIT-SHM',
@@ -749,18 +775,18 @@ def run(raw_arg, on_display=None):
                 if x11:
                     fit = _start_display_watcher(display, cookie, tmp)
                 pass_fds = (target_fd,) if target_fd is not None else ()
-                args = command(target, display, cookie, target_fd=target_fd)
+                args = command(target, display, cookie, target_fd=target_fd, direct=direct)
                 if gateway:
                     args = filtered_command(args, endpoint, target.sandbox_exe if custom else None)
                 elif target.sandbox_exe == '/usr/lib/firefox/firefox':
                     args = args[:-2] + [
                         '--dir', '/run/antyx', '--ro-bind',
                         str(Path(__file__).with_name('bridge.py')), '/run/antyx/bridge.py',
-                        '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py', '--offline']
+                        '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py', '--direct' if direct else '--offline']
                 client = sp.Popen(args,
                                   env={}, cwd=tmp, pass_fds=pass_fds,
                                   stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
-                                  close_fds=True, preexec_fn=child_guard)
+                                  close_fds=True, preexec_fn=direct_guard if direct else child_guard)
                 if target_fd is not None:
                     os.close(target_fd)
                     target_fd = None
@@ -830,6 +856,8 @@ if __name__ == '__main__':
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == '--direct':
+            sys.exit(run(sys.argv[2], direct=True))
         sys.exit(run(sys.argv[1]) if len(sys.argv) == 2 else 64)
     except (OSError, ValueError, sp.SubprocessError):
         sys.exit(69)

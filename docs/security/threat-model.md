@@ -89,3 +89,13 @@ Le programme de référence exécuté sur le PC est une sonde Python fixe fourni
 Les risques comprennent une réponse d’une ancienne fenêtre, un premier passage incomplet, une absence de témoin et la confusion entre une fonction accessible et une fuite. Le nonce de la page, la validation des deux relevés, les contrôles positifs du PC et les libellés de couverture limitent ces erreurs. Tout accès du PC encore visible à la sonde après isolation entraîne une alerte. Hypothèse de confiance inchangée pour le compte local, les outils système et le serveur graphique.
 
 Les pages des services externes restent non fiables. Les résultats dépendent de leur mise en page, de leur langue et du chargement des ressources permises. Les catégories déclarées ne modifient jamais la note de la page locale. L’adresse IP publique peut être visible du service dès la connexion, même si aucune mesure n’est lisible dans Antyx.
+
+## Frontière du profil Réseau direct
+
+La sélection et la confirmation Qt valent pour un lancement. Le lanceur réserve le partage du réseau au paramètre explicite `--direct` et rejette son association avec les options de filtrage ou de relais. Aucune panne de SOCKS5 n’autorise ce mode.
+
+Le processus partage les routes, les interfaces, les ports et les services IP locaux. Une application peut exfiltrer les données accessibles dans la boîte ou contacter un service local vulnérable. Les processus de l’hôte peuvent joindre les ports ouverts par la boîte, y compris les sondes locales Dektès. Les connexions entrantes dépendent des règles système et du réseau. Les échanges directs ne passent pas par la passerelle Antyx.
+
+Les espaces de noms utilisateur, PID, IPC et UTS restent séparés. Les montages privés, la suppression des capacités et l’écran Xephyr restent en place. Le lanceur applique Landlock avant Bubblewrap pour limiter la connexion aux sockets Unix abstraits externes. Le fichier de résolution DNS est monté en lecture seule. La protection des services IP de l’hôte sort du périmètre de ce profil.
+
+Vérifications sur Mint avec `python3 tests/test_direct.py` et `QT_QPA_PLATFORM=offscreen ANTYX_TEST_LAUNCH=1 ANTYX_TEST_DIRECT=1 build/test_launcher`. Les essais entrants utilisent uniquement 127.0.0.1 et ne confirment pas la joignabilité depuis Internet.

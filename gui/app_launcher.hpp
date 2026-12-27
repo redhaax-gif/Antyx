@@ -212,6 +212,7 @@ public:
         netModeCombo_->addItem(QStringLiteral("Hors ligne · réseau coupé"), QStringLiteral("offline"));
         netModeCombo_->addItem(QStringLiteral("Personnalisé · domaines autorisés sur 443"), QStringLiteral("allowlist"));
         netModeCombo_->addItem(QStringLiteral("Strict · domaines sur 443 et SOCKS5 obligatoire"), QStringLiteral("strict"));
+        netModeCombo_->addItem(QStringLiteral("Réseau direct · entrées et sorties sans filtre Antyx"), QStringLiteral("direct"));
         optRow->addWidget(netLbl);
         optRow->addWidget(netModeCombo_, 1);
         configCol->addLayout(optRow);
@@ -478,14 +479,20 @@ public:
         if (idx >= 0) appChoice_->setCurrentIndex(idx);
     }
 
+    bool directProfile() const {
+        return netModeCombo_ && netModeCombo_->currentData() == QStringLiteral("direct");
+    }
+
     void startDektes() {
         if (active_) return;
+        const bool direct = directProfile();
         preselectApp(QString::fromLatin1(kFirefoxAppKey));
+        if (direct && isFirefoxSelected()) netModeCombo_->setCurrentIndex(netModeCombo_->findData("direct"));
         if (!isFirefoxSelected() || !QFileInfo(QStringLiteral("/usr/bin/node")).isExecutable()) {
             setStatus("error", QStringLiteral("Dektès nécessite Firefox natif et Node.js 22 dans /usr/bin."));
             return;
         }
-        bool live = false;
+        bool live = directProfile();
         if (filteredProfile()) {
             QMessageBox ask(QMessageBox::Question, "Dektès", "Tester le réseau des deux profils Firefox ?",
                             QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, this);
@@ -935,7 +942,9 @@ private:
         const bool isCustom = isCustomElfSelected();
         const bool netCapable = isFf || isCustom;
         privacyNote_->setVisible(!active_ && netCapable);
-        privacyNote_->setText(isFf
+        privacyNote_->setText(directProfile()
+            ? QStringLiteral("Le dossier personnel reste isolé. L’application voit le réseau du PC, y compris les services locaux.")
+            : isFf
             ? QStringLiteral("Firefox utilise un profil neuf. WebRTC, WebGL, géolocalisation, caméra et micro sont désactivés. Certains sites peuvent fonctionner différemment.")
             : QStringLiteral("L’application doit prendre en charge le proxy HTTPS pour accéder aux sites autorisés."));
         if (!netCapable && !active_ && netModeCombo_->currentIndex() != 0) {
@@ -948,7 +957,7 @@ private:
         netModeCombo_->setEnabled(netCapable && !active_);
         const bool socks = allowMode && route_->currentData() == QStringLiteral("socks5");
         const bool hasList = !importedRelays_.isEmpty();
-        route_->setEnabled(!active_ && !strictProfile());
+        route_->setEnabled(!active_ && !strictProfile() && !directProfile());
         proxy_->setVisible(socks && !hasList);
         proxy_->setEnabled(!active_ && !hasList);
         proxyImportBtn_->setVisible(socks);
@@ -973,7 +982,7 @@ private:
         domainRemoveBtn_->setEnabled(allowMode && !active_ && hasRow);
         domainClearBtn_->setEnabled(allowMode && !active_ && allowList_->count() > 0);
         allowList_->setEnabled(allowMode && !active_);
-        reviewRulesBtn_->setVisible(netCapable && !active_ && !allowMode);
+        reviewRulesBtn_->setVisible(netCapable && !active_ && !allowMode && !directProfile());
         reviewRulesBtn_->setEnabled(netCapable && !active_);
 
         startBtn_->setEnabled(hasChoice && !active_);
@@ -989,6 +998,8 @@ private:
         if (!hasChoice) {
             netSummary_->setText(QStringLiteral(
                 "Sélectionnez une application avec Parcourir… (réseau coupé par défaut, sans paramètres libres)."));
+        } else if (directProfile()) {
+            netSummary_->setText(QStringLiteral("Réseau direct • IP et DNS visibles • ports entrants possibles selon le pare-feu • sans proxy ni coupe-circuit Antyx."));
         } else if (socks) {
             netSummary_->setText(QStringLiteral(
                 "SOCKS5 obligatoire · DNS distant · %1 domaine(s) sur le port 443 · aucun repli direct")
@@ -1252,7 +1263,7 @@ private:
                 ready_ = true;
                 if (startTimer_) startTimer_->stop();
                 if (!stopping_) {
-                    setStatus("running", measuring_ ? QStringLiteral("Dektès analyse les deux profils Firefox en arrière-plan…") : activeAllowedCount_ > 0
+                    setStatus("running", measuring_ ? QStringLiteral("Dektès analyse les deux profils Firefox en arrière-plan…") : directProfile() ? QStringLiteral("Session active • réseau direct • entrées et sorties sans filtre Antyx.") : activeAllowedCount_ > 0
                         ? QStringLiteral("Session active (écran privé, HTTPS 443 limité à %1 domaine(s)).").arg(activeAllowedCount_)
                         : QStringLiteral("Application active dans l'écran privé (réseau coupé, session temporaire)."));
                 }
@@ -1322,6 +1333,17 @@ private:
             ? QString::fromLatin1(kFirefoxAppKey)
             : QString::fromLatin1(kCustomAppKey);
 
+        const bool direct = directProfile();
+        if (direct) {
+            QMessageBox ask(QMessageBox::Warning, "Antyx — Réseau direct",
+                "Partager le réseau du PC pour cette session ?", QMessageBox::Yes | QMessageBox::Cancel, this);
+            ask.setInformativeText(QStringLiteral("L’application pourra joindre Internet et les services locaux, et accepter des connexions entrantes selon le pare-feu du PC. Votre IP et vos DNS peuvent être visibles. Aucun proxy, filtrage ou coupe-circuit Antyx.")
+                + (dektes ? QStringLiteral("\nDektès interrogera ipify, IPQuery, ipapi.is, dnscheck.tools et Cloudflare STUN depuis les deux profils Firefox. Une autre IP peut être visible via WebRTC.") : QString()));
+            ask.button(QMessageBox::Yes)->setText("Autoriser cette session");
+            ask.button(QMessageBox::Cancel)->setText("Annuler");
+            ask.setDefaultButton(QMessageBox::Cancel);
+            if (ask.exec()!=QMessageBox::Yes || active_ || !directProfile()) return;
+        }
         const bool useProxy = route_->currentData().toString() == QStringLiteral("socks5");
         if (strictProfile() && !useProxy) {
             setStatus("error", QStringLiteral("Le profil strict exige une sortie SOCKS5."));
@@ -1437,7 +1459,7 @@ private:
             }
         });
 
-        connect(proc_.get(), &QProcess::finished, this, [this, useProxy](int exitCode, QProcess::ExitStatus exitStatus) {
+        connect(proc_.get(), &QProcess::finished, this, [this, useProxy, direct](int exitCode, QProcess::ExitStatus exitStatus) {
             if (!active_) return;
             if (proc_) {
                 processStdoutChunk(proc_->readAllStandardOutput());
@@ -1461,7 +1483,7 @@ private:
             } else if (exitStatus == QProcess::NormalExit && exitCode == 0) {
                 setStatus("stopped", QStringLiteral("Application fermée normalement (session temporaire et autorisations effacées)."));
             } else {
-                setStatus("error", useProxy
+                setStatus("error", direct ? QStringLiteral("Session directe interrompue. Vérifiez la disponibilité de Landlock ABI 6 et de Bubblewrap.") : useProxy
                     ? QStringLiteral("Session refusée ou interrompue. Vérifiez le proxy SOCKS5. Aucun repli direct.")
                     : QStringLiteral("Lancement refusé ou interrompu."));
             }
@@ -1476,16 +1498,18 @@ private:
                     if (measuring_) requestStop();
                 });
             }
-            report_->begin(live);
+            report_->begin(live, direct);
         }
-        setStatus("starting", dektes ? QStringLiteral("Préparation de Dektès…") : activeAllowedCount_ > 0
+        setStatus("starting", dektes ? QStringLiteral("Préparation de Dektès…") : direct ? QStringLiteral("Démarrage en réseau direct…") : activeAllowedCount_ > 0
             ? (usingRelayList
                 ? QStringLiteral("Vérification des relais SOCKS5 et démarrage dans l'écran privé...")
                 : QStringLiteral("Démarrage dans l'écran privé (HTTPS 443 limité à %1 domaine(s))...").arg(activeAllowedCount_))
             : QStringLiteral("Démarrage dans l'écran privé (réseau coupé, session temporaire)..."));
         updateControls();
         startTimer_->start(usingRelayList ? kStartTimeoutRelayListMs : kStartTimeoutMs);
-        proc_->start(python, {QStringLiteral("-I"), QStringLiteral("-B"), scriptPath, launchArg});
+        QStringList args{QStringLiteral("-I"), QStringLiteral("-B"), scriptPath};
+        if (direct) args << QStringLiteral("--direct");
+        proc_->start(python, args << launchArg);
 #endif
     }
 

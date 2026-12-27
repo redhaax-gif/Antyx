@@ -38,6 +38,10 @@ async def relay(reader, writer):
 
 
 async def main():
+    if sys.argv[1:] == ['--direct']:
+        if os.environ.get('ANTYX_DIRECT') != '1':
+            return 69
+        return await firefox(direct=True)
     if sys.argv[1:] == ['--offline']:
         return await firefox()
     server = await asyncio.start_server(relay, '127.0.0.1', 0)
@@ -98,21 +102,23 @@ def preferences(port=None):
     return settings
 
 
-async def firefox(port=None):
+async def firefox(port=None, *, direct=False):
     profile = Path.home() / 'profile'
     profile.mkdir(mode=0o700)
     settings = preferences(port)
+    if direct:
+        settings["network.proxy.type"] = 0
     (profile / 'user.js').write_text(''.join(
         f'user_pref("{key}", {json.dumps(value)});\n' for key, value in settings.items()
     ), encoding='ascii')
     if os.environ.get('ANTYX_DEKTES') == '1':
         # Both profiles use the same policy gateway only after explicit consent.
-        live = port is not None and os.environ.get('ANTYX_MEASURE') == 'network'
+        live = (direct or port is not None) and os.environ.get('ANTYX_MEASURE') == 'network'
         reference = Path('/tmp/reference')
         reference.mkdir(mode=0o700)
         common = {k: v for k, v in preferences(port if live else None).items()
                   if k.startswith(('network.', 'browser.', 'datareporting.'))}
-        if not live:
+        if not live or direct:
             common['network.proxy.type'] = 0
         (reference / 'user.js').write_text(''.join(
             f'user_pref("{key}", {json.dumps(value)});\n' for key, value in common.items()

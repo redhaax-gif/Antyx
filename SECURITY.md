@@ -24,3 +24,7 @@ En mode SOCKS5, un repli vers une connexion directe, une résolution du domaine 
 ### Dektès dans Antyx
 
 Signalez comme critique tout lancement d’un profil sur l’hôte, tout accès au profil personnel ou toute sortie du scanner sans accord. Signalez aussi toute mesure incertaine affichée comme une protection. Les deux profils partagent une boîte temporaire. Cette comparaison ne constitue pas un test de résistance de Bubblewrap. Voir le [guide](docs/GUIDE.md#vérifier-lisolation-et-la-confidentialité).
+
+### Réseau direct sur Linux
+
+Ce mode autorise explicitement le partage du réseau de l’hôte, y compris les services de la boucle locale. Il expose les interfaces, les adresses et les résolveurs du PC. Utilisez-le uniquement avec une application de confiance. Le pare-feu du système reste en vigueur. Signalez toute sélection automatique de ce mode, tout repli depuis un profil filtré ou tout lancement sans la restriction Landlock requise.
