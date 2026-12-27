@@ -119,47 +119,19 @@ Pour compiler également le contrôle réseau en Rust 1.74+, ajoutez
 
 ### Vérifier l’isolation et la confidentialité
 
-Sur Linux Mint, cliquez sur **Comparer avant / après** en haut de la fenêtre. La commande **Outils → Comparer la confidentialité** ouvre le même contrôle. Le test démarre sans connexion Internet, avec Firefox natif, Bubblewrap et Xephyr. Les deux fenêtres privées se ferment automatiquement. Le profil personnel reste fermé.
+Sous Linux, choisissez les règles réseau puis cliquez sur **Analyser avec Dektès** dans le bandeau ou dans **Outils**. Fermez la session en cours si le bouton est grisé. Ce bouton sélectionne Firefox natif, même si vous aviez choisi un autre programme.
 
-Le tableau affiche 19 lignes. Sélectionnez-en une pour lire la méthode et les limites.
+Dektès est inclus dans Antyx. Il faut Node.js 22 dans `/usr/bin/node`, Firefox natif, Python 3, Xephyr, Bubblewrap et xwininfo. OpenSSL et `certutil` (paquet `libnss3-tools`) permettent le HTTPS local. Une version portable de `certutil` peut aussi être placée dans `dektes-tools/` à côté du binaire Antyx. À défaut, le diagnostic utilise HTTP local et signale la limite.
 
-| Mesures | Avant | Après |
-|---|---|---|
-| 5 accès du PC | Une sonde locale essaie d’ouvrir un fichier témoin, l’identifiant machine et la configuration DNS. Elle vérifie une variable de test et un service local. | La même sonde est exécutée dans la boîte. Chaque accès devenu impossible compte comme bloqué. |
-| 10 protections Firefox | Firefox neuf, sans préférences Antyx, dans une boîte hors ligne. | Même page de test dans un second profil neuf avec les préférences Antyx. |
-| 4 observations complémentaires | Cœurs déclarés, dimensions de l’écran privé, lecture d’un pixel Canvas et mesure du texte. | Valeurs ou capacités encore observables. Ces différences ne donnent aucun point. |
+**Lire la comparaison.** Dektès ouvre deux profils jetables dans la même boîte. La référence est un Firefox standard sans interface, sans proxy et sans accès Internet. La fenêtre visible utilise les protections Firefox et la route sélectionnée. Les profils personnels restent fermés. Seuls les 127 états de la référence sont transmis à la page de comparaison. Un écart peut provenir de l’affichage. Ce test ne mesure ni votre profil personnel ni les accès système d’un autre logiciel.
 
-**À vérifier** attire l’attention sur une fonction encore présente ou une protection non confirmée. Par exemple, la présence de `sendBeacon` ne prouve aucun envoi. Un contrôle contradictoire ou incomplet ne doit jamais être interprété comme une protection. **Sans témoin** signifie que l’accès était déjà indisponible sur le PC. En cas d’alerte sur un accès du PC encore possible, n’utilisez pas la boîte pour des données sensibles.
+**Réseau.** Le serveur écoute sur la boucle locale privée de la boîte. La première analyse est locale. En mode filtré, cochez **Mesurer ma connexion Internet** puis relancez pour interroger les services IP autorisés. Les noms possibles sont `api.ipify.org`, `api6.ipify.org`, `api64.ipify.org`, `api.ipquery.io` et `api.ipapi.is`. Aucun nom n’est ajouté automatiquement. Les tests DNS dynamiques et STUN restent indisponibles. Un résultat manquant ne prouve aucune protection.
 
-Le test compare des sessions dédiées. Il ne révèle ni votre IP de sortie, ni le résolveur que voit un site, ni l’efficacité de votre VPN. Un résultat de 9/10 signifie que neuf protections correspondent aux attentes de la page, sans donner de pourcentage d’anonymat. Les résultats restent dans la fenêtre jusqu’à la fermeture ou au prochain test.
-
-Le menu **Autres contrôles** rassemble les fonctions avancées.
-
-- **Audit approfondi et rapports** ouvre le centre d’audit local. Les trois modes et les [règles de calcul](security/audit.md) y sont décrits. Pour comparer deux audits après redémarrage, utilisez **Chiffrer une référence** puis **Charger une référence**. Cette option requiert `python3-cryptography` et une phrase secrète de 12 caractères minimum. Seuls les identifiants des contrôles et leurs états sont enregistrés. Les exports JSON, HTML et PDF restent en clair.
-- **Diagnostic Linux dans le journal** lance sept vérifications d’isolation sans connexion extérieure et ouvre l’onglet **Activité**.
-- **Vérifier sur Internet** ouvre le choix du site. Les observations externes remplacent le tableau local. **Comparer à nouveau** relance le test hors ligne.
-
-### Comparer avec un site externe
-
-Choisissez **Autres contrôles → Vérifier sur Internet** puis le site. Vérifiez la destination et la sortie réseau indiquées. Par défaut, la réponse est **Non**. Chaque confirmation ouvre une session Firefox temporaire indépendante. Une session déjà active empêche le démarrage du test externe.
-
-| Site | Ce qu’Antyx cherche sur les pages |
-|---|---|
-| [BrowserLeaks](https://browserleaks.com/) | 24 pages, environ deux minutes. Voir le [bilan détaillé](security/browserleaks.md). |
-| [IPLeak](https://ipleak.net/) | Adresse de sortie, adresses WebRTC et DNS, dimensions d’écran |
-| [BrowserScan](https://www.browserscan.net/) | Adresse de sortie, WebRTC, signature Canvas, dimensions d’écran |
-| [Pixelscan](https://pixelscan.net/fingerprint-check) | Adresse de sortie, signature Canvas, dimensions d’écran |
-| [Whoer](https://whoer.net/) | Adresse de sortie, adresses WebRTC et DNS, dimensions d’écran |
-
-Le site voit votre IP de sortie et peut relever votre empreinte. Pour les quatre contrôles sur une page, seul le nom d’hôte indiqué est autorisé sur le port 443. Une page peut rester incomplète si elle dépend d’autres serveurs. Ne touchez pas à l’écran privé pendant la mesure. **Arrêter** interrompt la session.
-
-**Non concluant** signifie qu’Antyx n’a pas reconnu de valeur explicite. Une adresse affichée ne permet pas à elle seule d’identifier une fuite. Les refus comptabilisent aussi des requêtes de fond de Firefox. Les mesures externes ne modifient jamais le score local. [Méthode et limites](REVUE.md).
-
-Pour tester les parcours complets sur Linux après compilation :
+**Arrêter** ferme les deux profils et le serveur. Les téléchargements réalisés dans la boîte sont temporaires. Pour tester localement le paquet et la comparaison sur Mint avec un affichage X11 actif, utilisez ces commandes depuis le dépôt.
 
 ```sh
-ANTYX_TEST_LINUX=1 ctest --test-dir build -R '^window$' --output-on-failure
-ANTYX_TEST_PRIVACY=1 xvfb-run -a build/test_window
+ANTYX_TEST_DEKTES=1 python3 tests/test_dektes.py
+ANTYX_TEST_DEKTES=1 QT_QPA_PLATFORM=offscreen build/test_window
 ```
 
 ## Diagnostic en ligne de commande

@@ -5,7 +5,9 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
+#include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -473,6 +475,16 @@ public:
             if (detectFirefoxElf(ff)) idx = appChoice_->findData(ff);
         }
         if (idx >= 0) appChoice_->setCurrentIndex(idx);
+    }
+
+    void startDektes() {
+        if (active_) return;
+        preselectApp(QString::fromLatin1(kFirefoxAppKey));
+        if (!isFirefoxSelected() || !QFileInfo(QStringLiteral("/usr/bin/node")).isExecutable()) {
+            setStatus("error", QStringLiteral("Dektès nécessite Firefox natif et Node.js 22 dans /usr/bin."));
+            return;
+        }
+        startApp(true);
     }
 
     static bool detectFirefoxElf(QString& canonicalOut) {
@@ -1103,6 +1115,24 @@ private:
         return out.write(data) == data.size() && out.flush();
     }
 
+    static bool extractDektes(const QString& root) {
+        QDirIterator entries(QStringLiteral(":/dektes"), QDir::Files, QDirIterator::Subdirectories);
+        bool found = false;
+        while (entries.hasNext()) {
+            const QString resource = entries.next();
+            const QString name = resource.mid(2);
+            QString dest;
+            if (!QDir(root).mkpath(QFileInfo(name).path())
+                || !extractResourceFile(resource, root, name, dest)) return false;
+            found = true;
+        }
+        // Optional portable NSS utility. Only the sandbox ever executes this copy.
+        const QString tool = QCoreApplication::applicationDirPath() + "/dektes-tools/certutil";
+        if (!QFileInfo::exists("/usr/bin/certutil") && QFileInfo(tool).isExecutable()
+            && !QFile::copy(tool, QDir(root).filePath("dektes/certutil"))) return false;
+        return found;
+    }
+
     static bool extractLauncher(const QString& rootDir, QString& outPath) {
         QString gwPath, brPath;
         return extractResourceFile(QStringLiteral(":/launcher.py"), rootDir, QStringLiteral("launcher.py"), outPath)
@@ -1249,7 +1279,7 @@ private:
         refreshNetworkView();
     }
 
-    void startApp() {
+    void startApp(bool dektes = false) {
         if (active_) return;
 #if !defined(Q_OS_LINUX)
         setStatus("error", QStringLiteral("Indisponible hors Linux."));
@@ -1315,7 +1345,8 @@ private:
         }
         auto tmp = std::make_unique<QTemporaryDir>();
         QString scriptPath;
-        if (!tmp->isValid() || !extractLauncher(tmp->path(), scriptPath)) {
+        if (!tmp->isValid() || !extractLauncher(tmp->path(), scriptPath)
+            || (dektes && !extractDektes(tmp->path()))) {
             setStatus("error", QStringLiteral("Moteur de lancement indisponible."));
             updateControls();
             return;
@@ -1338,6 +1369,8 @@ private:
         env.remove(QStringLiteral("ANTYX_ALLOW"));
         env.remove(QStringLiteral("ANTYX_PROXY_APP"));
         env.remove(QStringLiteral("ANTYX_SCREEN"));
+        env.remove(QStringLiteral("ANTYX_DEKTES"));
+        if (dektes) env.insert(QStringLiteral("ANTYX_DEKTES"), QStringLiteral("1"));
         if (!allowDomains.isEmpty()) {
             env.insert(QStringLiteral("ANTYX_ALLOW"), allowDomains.join(QLatin1Char(',')));
             if (isCustomProxyTarget) {

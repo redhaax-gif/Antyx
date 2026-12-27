@@ -4,9 +4,8 @@
 #include <QtWidgets>
 
 #include "app_launcher.hpp"
-#include "audit_dialog.hpp"
 #include "diagnostic.hpp"
-#include "privacy_dialog.hpp"
+
 #include "sandboxie_diag.hpp"
 #if defined(Q_OS_WIN)
 #include "sandboxie_launch.hpp"
@@ -43,14 +42,6 @@ protected:
             appDialog_->stopAndCleanupSync();
             appDialog_->close();
         }
-        if (privacyDialog_) {
-            privacyDialog_->stopSync();
-            privacyDialog_->close();
-        }
-        if (auditDialog_) {
-            auditDialog_->stopSync();
-            auditDialog_->close();
-        }
 #if defined(Q_OS_WIN)
         if (auto* sbieDlg = findChild<QDialog*>(QStringLiteral("sandboxieLauncher"))) {
             sbieDlg->close();
@@ -70,10 +61,9 @@ private:
     QLabel *detailTitle_ = nullptr, *detailType_ = nullptr, *detailState_ = nullptr;
     QLabel *detailNet_ = nullptr, *detailInfo_ = nullptr, *statusSummary_ = nullptr;
     QAction *launchBoxAct_ = nullptr, *refreshAct_ = nullptr;
-    QAction *isolationCheckAct_ = nullptr, *privacyCheckAct_ = nullptr, *auditCenterAct_ = nullptr, *sandboxieStatusAct_ = nullptr;
+    QAction *isolationCheckAct_ = nullptr, *privacyCheckAct_ = nullptr, *sandboxieStatusAct_ = nullptr;
     AppLauncherDialog* appDialog_ = nullptr;
-    PrivacyCheckDialog* privacyDialog_ = nullptr;
-    AuditCenterDialog* auditDialog_ = nullptr;
+
     QIcon cubeIcon_, winIcon_, greenDot_, grayDot_;
     LinuxIsolationDiagnostic diag_{this};
     QString liveAppId_;
@@ -184,14 +174,9 @@ private:
         refreshAct_ = mkAct("refreshState", QStringLiteral("Actualiser"),
             QStringLiteral("Actualiser l'état réel détecté sur la machine."), true);
         isolationCheckAct_ = mkAct("isolationCheck", QStringLiteral("Tester l’isolation Linux"), diagTip, linuxDiagAvail);
-        privacyCheckAct_ = mkAct("privacyCheck", QStringLiteral("Comparer la confidentialité"),
+        privacyCheckAct_ = mkAct("privacyCheck", QStringLiteral("Analyser avec Dektès"),
             linuxDiagAvail
-                ? QStringLiteral("Exécuter le contrôle local hors ligne de confidentialité Firefox et choisir un test externe facultatif.")
-                : QStringLiteral("Disponible uniquement sous Linux."),
-            linuxDiagAvail);
-        auditCenterAct_ = mkAct("auditCenter", QStringLiteral("Centre d’audit"),
-            linuxDiagAvail
-                ? QStringLiteral("Ouvrir le centre d’audit Linux (rapide, complet, approfondi, comparaison et export).")
+                ? QStringLiteral("Comparer Firefox standard et durci dans une nouvelle boîte, avec les règles réseau sélectionnées.")
                 : QStringLiteral("Disponible uniquement sous Linux."),
             linuxDiagAvail);
         sandboxieStatusAct_ = mkAct("sandboxieStatus", QStringLiteral("Diagnostic Sandboxie"), sbieTip, winDiagAvail);
@@ -302,7 +287,7 @@ private:
         bannerRow->addLayout(statusCol, 1);
 
 #if defined(Q_OS_LINUX)
-        auto* compare = new QPushButton(QStringLiteral("Comparer avant / après"), banner);
+        auto* compare = new QPushButton(QStringLiteral("Analyser avec Dektès"), banner);
         compare->setObjectName("runPrivacyBtn");
         compare->setToolTip(privacyCheckAct_->toolTip());
         connect(compare, &QPushButton::clicked, this, [this] { privacyCheckAct_->trigger(); });
@@ -326,8 +311,12 @@ private:
             }
             liveAppId_ = appId;
             liveSessionState_ = state;
+            privacyCheckAct_->setEnabled(state != "running" && state != "starting" && state != "stopping");
             liveAllowedDomains_ = allowedDomains;
             if (boxes_) refreshRealState();
+        });
+        connect(privacyCheckAct_, &QAction::changed, compare, [this,compare] {
+            compare->setEnabled(privacyCheckAct_->isEnabled());
         });
         launchScroll->setWidget(appDialog_);
         appDialog_->show();
@@ -586,34 +575,10 @@ private:
             refreshRealState();
         });
 
-        connect(auditCenterAct_, &QAction::triggered, this, [this] {
-#if defined(Q_OS_LINUX)
-            if (!auditDialog_) {
-                auditDialog_ = new AuditCenterDialog(this);
-            }
-            auditDialog_->show();
-            auditDialog_->raise();
-            auditDialog_->activateWindow();
-#endif
-        });
-
         connect(privacyCheckAct_, &QAction::triggered, this, [this] {
 #if defined(Q_OS_LINUX)
-            if (!privacyDialog_) {
-                privacyDialog_ = new PrivacyCheckDialog(this,
-                    [this] {
-                        return liveSessionState_ == QStringLiteral("running")
-                            || liveSessionState_ == QStringLiteral("starting");
-                    },
-                    [this] { auditCenterAct_->trigger(); },
-                    [this]() -> std::optional<QString> {
-                        return appDialog_ ? appDialog_->selectedAuditRoute() : std::nullopt;
-                    }, [this] { privacyDialog_->close(); isolationCheckAct_->trigger(); });
-            }
-            privacyDialog_->show();
-            privacyDialog_->raise();
-            privacyDialog_->activateWindow();
-            privacyDialog_->startLocalScan();
+            if (mainTabs_) mainTabs_->setCurrentIndex(0);
+            if (appDialog_) appDialog_->startDektes();
 #endif
         });
 

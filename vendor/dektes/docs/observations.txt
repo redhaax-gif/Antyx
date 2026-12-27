@@ -1,0 +1,136 @@
+@Route et résolution
+BISPW|Réseau|Prioritaire|Adresse de sortie IPv4|Comparer l’adresse reçue par le serveur à la sortie attendue si elle est connue. La masquer par défaut.
+BIW|Réseau|Prioritaire|Adresse de sortie IPv6|Utiliser une destination IPv6 dédiée. Distinguer une route absente du respect d’une interdiction.
+BI|Réseau|Extension|Famille choisie en double pile|Comparer la famille du premier contact et les tests séparés IPv4 et IPv6.
+BISPW|Réseau|Prioritaire|Résolveurs DNS observés|Consigner les résolveurs récursifs vus par le DNS faisant autorité. Une chaîne de relais reste possible.
+BI|Réseau|Prioritaire|Couverture A et AAAA|Compter les questions DNS observées par type. Une question AAAA ne prouve pas une connexion IPv6.
++|Réseau|Prioritaire|DNS attendu et observé|Comparer avec la politique et les témoins locaux. Un fournisseur différent ne prouve pas une fuite.
+BISW|Page|Prioritaire|Disponibilité WebRTC|Tester la présence de la fonction de connexion. Une API exposée ne démontre aucun trafic.
+BW|Page|Extension|Types de candidats ICE|Indiquer les catégories d’adresses accessibles à la page sans publier les valeurs ni les descriptions de session.
+W|Page|Extension|Masquage mDNS|Distinguer nom local masqué et adresse numérique. Aucune résolution de nom local.
+BISW|Réseau|Extension|Adresse observée via WebRTC|Comparer avec la sortie HTTPS sur un service STUN dédié du scanner. Ne jamais ouvrir une route interdite pour le test.
+SW|Réseau|Extension|Disponibilité UDP|Séparer tentative refusée, trajet indisponible et datagramme réellement reçu par la sonde consentie.
+BISW|Réseau|Extension|Opérateur et système autonome|Estimer localement le réseau de sortie si une base hors ligne datée est disponible.
+BISW|Réseau|Extension|Région et fuseau estimés par IP|Afficher une estimation grossière avec source et date. Ne pas en déduire une position précise.
+BSW|Réseau|Extension|Type de réseau de sortie|Une classification hébergement ou accès résidentiel reste une estimation. Aucun point de fuite automatique.
+@HTTP et transport
+BISPW|Origine|Prioritaire|Agent utilisateur HTTP|Comparer l’en-tête réellement reçu à la déclaration JavaScript.
+BISW|Origine|Prioritaire|Langues HTTP|Comparer les langues annoncées par la requête et la page, ordre et réductions compris.
+BIW|Origine|Extension|Formats acceptés|Résumer les familles MIME annoncées pour le document de test.
+BIW|Origine|Extension|Compression acceptée|Lister les encodages reçus. Un intermédiaire peut modifier les en-têtes.
+B|Origine|Extension|Référent|Tester entre deux chemins synthétiques et indiquer si l’origine ou le chemin est transmis. Aucune URL personnelle.
+B|Origine|Extension|Contexte de navigation|Relever uniquement les métadonnées de requêtes de test sur des origines contrôlées.
+BSW|Origine|Prioritaire|Client Hints par défaut|Identifier les catégories spontanément envoyées par le navigateur lors de la première visite.
+BSW|Origine|Extension|Client Hints sollicités|Comparer la réponse aux demandes du serveur et les catégories lisibles par la page. Ne pas conserver le modèle.
+B|Origine|Prioritaire|Signal GPC reçu|Vérifier la réception du signal de refus par le serveur indépendamment de la propriété JavaScript.
+BS|Origine|Extension|Signal DNT reçu|Distinguer en-tête absent et refus explicite. Ce signal est déclaratif.
+W|Réseau|Prioritaire|En-têtes de relais|Signaler si un intermédiaire annonce une adresse supplémentaire. Ne pas déduire l’IP réelle d’un en-tête non fiable.
+BS|Réseau|Extension|Version TLS négociée|Observer au point de terminaison du scanner. Signaler si une autre machine termine la connexion.
+B|Réseau|Extension|Caractéristiques TLS visibles|Distinguer paramètres proposés et négociés. Résumer les familles sans créer d’identifiant réutilisable.
+BSW|Réseau|Extension|Version HTTP|Relever le protocole effectivement utilisé sur le serveur de test.
+BSW|Réseau|Extension|Comportement HTTP/2|Distinguer paramètres reçus et absence de négociation. Ne pas inférer un moteur avec certitude.
+B|Réseau|Extension|QUIC et HTTP/3|Distinguer protocole annoncé, utilisé ou interdit. Un accès limité à TCP ne permet pas de confirmer le fonctionnement en UDP.
+BPW|Réseau|Extension|Caractéristiques TCP|Qualifier uniquement la liaison qui atteint le serveur. Elle peut appartenir au relais.
+BW|Réseau|Extension|Paquets et latence|Distinguer caractéristiques du chemin et propriétés du PC. Ne pas diagnostiquer un VPN sur une valeur isolée.
+@Navigateur et système
+BISPW|Page|Prioritaire|Agent utilisateur JavaScript|Distinguer ce que le script peut lire de ce que le serveur reçoit.
+BISPW|Page|Prioritaire|Plateforme et famille du système|Présenter la déclaration du navigateur. Les réglages de confidentialité peuvent la réduire.
+BSW|Page|Extension|Fournisseur et version|Signaler si des détails de version sont lisibles ou généralistes.
+BSW|Page|Prioritaire|Marques et plateforme Client Hints|Vérifier la disponibilité puis la réponse effective. L’absence est courante sur certains moteurs.
+BSW|Page|Extension|Architecture et modèle|Rapporter les catégories disponibles sur demande explicite, sans enregistrer le nom du terminal.
+BW|Page|Prioritaire|Processeurs logiques|Afficher le nombre déclaré et avertir qu’il peut être plafonné.
+BW|Page|Prioritaire|Mémoire déclarée|Afficher la classe de mémoire estimée si exposée. Ne pas la présenter comme une mesure de RAM.
+B|Page|Extension|Lecteur PDF intégré|Tester la capacité déclarée. Ne pas déduire une liste de logiciels installés.
+BW|Page|Extension|Types MIME et modules déclarés|Compter les catégories, avec réserve sur les listes standardisées des navigateurs récents.
+B|Page|Extension|Capacités HTML et CSS|Indiquer les fonctions prises en charge par famille. Une fonction disponible ne prouve aucune transmission.
+B|Page|Extension|Workers|Comparer quelques catégories du contexte principal et d’un worker dédié au test.
+B|Page|Extension|État de connectivité|Vérifier la déclaration du navigateur sans conclure qu’Internet fonctionne.
+B|Page|Extension|Qualité de réseau annoncée|Indiquer le type estimé, le débit approximatif et l’économiseur de données si exposés.
+BW|Page|Extension|Précision numérique|Décrire la disponibilité de résultats numériques fins sans construire de signature matérielle.
+@Langue et heure
+BISPW|Page|Prioritaire|Langue principale|Afficher la langue fournie aux scripts.
+BSW|Page|Prioritaire|Ordre des langues|Relever les préférences et le nombre de variantes régionales accessibles.
+BSPW|Page|Prioritaire|Fuseau nommé|Vérifier si une zone géographique est fournie par les fonctions de date.
+BSPW|Page|Prioritaire|Décalage UTC|Mesurer le décalage courant. Plusieurs régions peuvent partager la même valeur.
+BW|Page|Extension|Heure d’été|Comparer les décalages de deux dates fixes. Ne pas déduire une ville.
+BS|Page|Extension|Convention horaire|Comparer les cycles de douze ou vingt-quatre heures déclarés par le navigateur.
+BS|Page|Extension|Calendrier et numération|Distinguer les préférences de présentation de la langue du système.
+BSW|Réseau|Extension|Concordance horaire et IP|Une différence est compatible avec un voyage ou un réglage manuel. Ne pas déclarer une fuite.
+SW|Réseau|Extension|Concordance région et langues|Une langue inattendue est un indice de configuration uniquement.
+@Écran et préférences
+BISPW|Page|Prioritaire|Dimensions de l’écran|Mesurer en pixels CSS en précisant que la résolution physique peut être différente.
+BSW|Page|Prioritaire|Espace utilisable|Comparer taille totale et surface disponible pour les fenêtres.
+BW|Page|Prioritaire|Dimensions de la fenêtre|Séparer zone intérieure et cadre extérieur. Indiquer si le redimensionnement modifie la mesure.
+B|Page|Prioritaire|Densité de pixels|Afficher le rapport déclaré. Le zoom peut l’affecter.
+BSW|Page|Extension|Profondeur de couleur|Comparer profondeur déclarée et profondeur de pixel.
+B|Page|Extension|Orientation|Afficher catégorie et angle lorsque disponibles, sans capteur physique.
+B|Permission|Extension|Plusieurs écrans|Tester uniquement l’accès au signal de présence si disponible. Ne demander aucune permission de gestion des fenêtres.
+BSW|Page|Extension|Points de contact|Relever le maximum déclaré. Ne pas assimiler écran tactile et téléphone.
+B|Page|Extension|Pointeur et survol|Vérifier les modes de pointage exposés à CSS.
+B|Page|Extension|Gamme de couleurs|Tester les catégories CSS de couleurs et de plage dynamique.
+B|Page|Prioritaire|Thème clair ou sombre|Montrer ce qu’une feuille de style apprend des préférences.
+B|Page|Extension|Animations réduites|Rapporter si ce réglage est détectable. Ne pas inférer un état de santé.
+B|Page|Extension|Contraste et couleurs forcées|Distinguer préférences CSS lisibles et options non prises en charge.
+B|Page|Extension|Transparence et économie de données|Identifier les réglages accessibles sans les associer à une personne.
+B|Origine|Extension|CSS sans JavaScript|Comparer sur une page témoin sans script les ressources CSS demandées au serveur local. Aucun suivi extérieur.
+@Graphisme et texte
+BSPW|Page|Prioritaire|Accès Canvas 2D|Séparer possibilité de dessiner et possibilité de relire le résultat.
+BSPW|Page|Prioritaire|Lecture des pixels Canvas|Comparer une couleur synthétique attendue à la couleur lue, sans conserver d’image.
+BW|Page|Extension|Export d’un Canvas|Distinguer export possible, refus, résultat vide ou modifié. Ne pas enregistrer l’image.
+BP|Comparaison|Prioritaire|Stabilité du rendu Canvas|Comparer localement deux lectures puis deux sessions. Ne restituer que la relation observée.
+BSPW|Page|Prioritaire|WebGL et WebGL 2|Vérifier séparément la création des contextes et les erreurs éventuelles.
+BSPW|Page|Prioritaire|Informations sur le rendu graphique|Vérifier si le moteur livre des noms détaillés ou génériques. Masquer les chaînes par défaut.
+BW|Page|Extension|Extensions graphiques|Comparer le nombre et les groupes de capacités disponibles sans publier de liste unique.
+B|Page|Extension|Limites et précision WebGL|Résumer les tailles et précisions annoncées. Distinguer rendu logiciel et matériel lorsque prouvé.
+BS|Page|Extension|Adaptateur WebGPU|Séparer API absente, adaptateur non obtenu et adaptateur accessible.
+BS|Page|Extension|Capacités WebGPU|Indiquer les catégories de limites et fonctions exposées sans publier de numéro de périphérique.
+BSPW|Page|Prioritaire|Mesures de polices|Tester des familles génériques et des polices de démonstration. Ne pas constituer un inventaire de polices privées.
+B|Page|Extension|Glyphes Unicode|Sur un texte fixe, signaler si des différences de rendu sont mesurables.
+BS|Page|Prioritaire|Rectangles de texte|Vérifier si la géométrie des éléments est accessible avec des fractions de pixel.
+W|Page|Extension|Mesure typographique Canvas|Tester la précision des dimensions d’un mot neutre sans enregistrer ses métriques absolues.
++|Comparaison|Prioritaire|Stabilité du rendu du texte|Distinguer variation du zoom, de la fenêtre ou de la police de la variabilité propre au navigateur.
+@Audio, vidéo et permissions
+BSPW|Page|Prioritaire|Traitement audio|Vérifier si un traitement local est possible avec un signal synthétique, sans micro ni lecture sonore.
+B|Page|Extension|Paramètres audio|Afficher la fréquence d’échantillonnage et les limites de canaux déclarées, si accessibles.
+SPW|Comparaison|Extension|Stabilité du calcul audio|Comparer deux résultats en mémoire et jeter immédiatement les échantillons.
+B|Page|Extension|Formats audio|Vérifier les familles de codecs déclarées sans récupérer de fichier distant.
+B|Page|Extension|Formats vidéo|Vérifier les capacités déclarées pour des formats courants sans décoder de média personnel.
+B|Page|Extension|Synthèse vocale|Vérifier si le nombre de voix est accessible sans conserver les noms ni prononcer de texte.
+BS|Permission|Prioritaire|Périphériques multimédias|Indiquer les catégories visibles sans autorisation et si des libellés sont fournis, jamais les noms ou identifiants.
+BS|Permission|Prioritaire|Microphone|Distinguer API, état de permission et ouverture effective. Aucun enregistrement.
+BS|Permission|Prioritaire|Caméra|Distinguer accès potentiellement autorisé et capture effective. Ne pas activer la caméra.
+BI|Permission|Prioritaire|Position précise|Lire l’état de permission si disponible. Ne demander aucune coordonnée.
++|Permission|Prioritaire|Notifications|Distinguer demande possible, refus et autorisation. Ne créer aucune notification.
+B|Permission|Extension|Batterie|Vérifier si la fonction existe sans lire le niveau ni les habitudes de charge.
+B|Permission|Extension|Bluetooth|Rapporter uniquement la présence de l’API sans déclencher de recherche ou d’appairage.
+S|Permission|Extension|Capteurs de mouvement|Vérifier la disponibilité déclarée sans demander de mesure de mouvement.
++|Permission|Extension|Presse-papiers|Afficher uniquement le statut de permission si consultable. Ne jamais en lire le contenu.
++|Permission|Extension|Capture d’écran|Signaler que la fonction est accessible ou absente sans ouvrir le sélecteur.
++|Permission|Extension|Périphériques USB et série|Détecter la présence des interfaces sans énumérer les appareils.
++|Permission|Extension|Politique du document|Déterminer si la page ou son cadre impose une restriction expliquant un refus.
+@Stockage et confidentialité
+BS|Page|Prioritaire|Cookies annoncés|Lire l’état déclaré. Le résultat ne prédit pas tous les contextes de navigation.
+S|Origine|Prioritaire|Cookie de test|Vérifier aller et retour d’un témoin aléatoire sur la seule origine du scanner, puis le supprimer.
++|Origine|Prioritaire|Stockage local|Écrire et relire une clé de test isolée puis l’effacer. Ne pas énumérer les autres clés.
++|Origine|Prioritaire|Stockage de session|Comparer rechargement et nouvel onglet indépendant sur la même origine.
++|Origine|Extension|IndexedDB|Vérifier lecture, écriture et suppression d’une base temporaire dédiée.
++|Origine|Extension|Cache applicatif|Tester une entrée temporaire en Cache Storage et confirmer sa suppression.
++|Origine|Extension|Service worker|Vérifier le cycle d’un worker du test dans une portée réservée et contrôler son retrait.
++|Origine|Extension|Estimation de quota|Afficher une tranche grossière si disponible. Ne jamais déduire le mode privé de ce seul signal.
++|Origine|Extension|Partitionnement du stockage|Comparer des origines contrôlées dans deux contextes de site distincts. Inconclusif si les sites sont équivalents.
+W|Comparaison|Prioritaire|Persistance entre sessions|En mode volontaire, vérifier la disparition d’un seul témoin à durée limitée. Aucun identifiant recréé.
+B|Page|Prioritaire|Global Privacy Control|Lire la déclaration JavaScript. Le respect du signal dépend du site destinataire.
+BS|Page|Extension|Do Not Track|Indiquer le statut disponible et sa portée déclarative.
+BW|Origine|Extension|Filtrage de contenu|Mesurer uniquement le chargement de ressources témoins du scanner sans identifier une extension.
++|Page|Prioritaire|Présence de sendBeacon|Distinguer fonction visible et envoi réel.
++|Origine|Prioritaire|Livraison d’une balise|Comparer un envoi synthétique avec un témoin positif sur le serveur de test. Vérifier la réception.
+@Fiabilité du bilan
++|Comparaison|Prioritaire|Reproductibilité|Répéter la même mesure sans changer de profil pour quantifier le bruit.
++|Comparaison|Prioritaire|Comparabilité des sessions|Signaler les écarts de moteur, version, zoom, fenêtre et protocole pouvant invalider un écart.
++|Comparaison|Prioritaire|Persistance des signaux|Distinguer valeur encore lisible, identique, modifiée, inaccessible ou indéterminée.
++|Comparaison|Prioritaire|Couverture des tests|Compter séparément résultats interprétables, refus, erreurs, délais et tests non applicables.
++|Comparaison|Prioritaire|Vérification du témoin|Ne jamais conclure à un blocage si la mesure de référence échoue.
++|Comparaison|Prioritaire|Sortie attendue|Distinguer sortie attendue confirmée, contradiction documentée et absence de référence.
++|Comparaison|Prioritaire|Absence de tiers|Vérifier qu’aucune ressource ni télémétrie externe n’est chargée en mode local.
++|Comparaison|Prioritaire|Export réduit|Vérifier la suppression des adresses, noms, chemins, valeurs brutes et données persistantes dans le rapport partageable.
++|Comparaison|Prioritaire|Nettoyage|Vérifier la suppression des témoins au terme du test, y compris après interruption.

@@ -4,12 +4,30 @@
     <file alias="launcher.py">../tools/launcher.py</file>
     <file alias="gateway.py">../tools/gateway.py</file>
     <file alias="bridge.py">../tools/bridge.py</file>
-    <file alias="privacy_check.py">../tools/privacy_check.py</file>
-    <file alias="surface.py">../tools/surface.py</file>
-    <file alias="audit.py">../tools/audit.py</file>
-    <file alias="baseline.py">../tools/baseline.py</file>
-    <file alias="online_check.py">../tools/online_check.py</file>
     <file alias="tests/test_isolation.py">../tests/test_isolation.py</file>
     <file alias="tools/probe_linux.py">../tools/probe_linux.py</file>
+    <file alias="dektes/build.mjs">../vendor/dektes/build.mjs</file>
+    <file alias="dektes/controls.mjs">../vendor/dektes/controls.mjs</file>
+    <file alias="dektes/docs/UNICODE-LICENSE.txt">../vendor/dektes/docs/UNICODE-LICENSE.txt</file>
+    <file alias="dektes/docs/networks.example.json">../vendor/dektes/docs/networks.example.json</file>
+    <file alias="dektes/docs/observations.txt">../vendor/dektes/docs/observations.txt</file>
+    <file alias="dektes/lab.mjs">../vendor/dektes/lab.mjs</file>
+    <file alias="dektes/networks.mjs">../vendor/dektes/networks.mjs</file>
+    <file alias="dektes/probes.mjs">../vendor/dektes/probes.mjs</file>
+    <file alias="dektes/public/app.js">../vendor/dektes/public/app.js</file>
+    <file alias="dektes/public/browser.js">../vendor/dektes/public/browser.js</file>
+    <file alias="dektes/public/checks.js">../vendor/dektes/public/checks.js</file>
+    <file alias="dektes/public/index.html">../vendor/dektes/public/index.html</file>
+    <file alias="dektes/public/internet.js">../vendor/dektes/public/internet.js</file>
+    <file alias="dektes/public/languages.js">../vendor/dektes/public/languages.js</file>
+    <file alias="dektes/public/media.js">../vendor/dektes/public/media.js</file>
+    <file alias="dektes/public/partition.html">../vendor/dektes/public/partition.html</file>
+    <file alias="dektes/public/probes.js">../vendor/dektes/public/probes.js</file>
+    <file alias="dektes/public/style.css">../vendor/dektes/public/style.css</file>
+    <file alias="dektes/server.mjs">../vendor/dektes/server.mjs</file>
+    <file alias="dektes/temporary.mjs">../vendor/dektes/temporary.mjs</file>
+    <file alias="dektes/compare.js">../tools/dektes/compare.js</file>
+    <file alias="dektes/hosts">../tools/dektes/hosts</file>
+    <file alias="dektes/session.mjs">../tools/dektes/session.mjs</file>
   </qresource>
 </RCC>

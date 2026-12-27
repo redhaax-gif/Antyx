@@ -1,3 +1,5 @@
+#include "../gui/audit_dialog.hpp"
+#include "../gui/privacy_dialog.hpp"
 #include "../gui/window.hpp"
 
 #include <QAction>
@@ -59,7 +61,7 @@ int main(int argc, char **argv)
     const bool diagnostic = qgetenv("ANTYX_TEST_LINUX") == "1";
     const bool testPrivacy = qgetenv("ANTYX_TEST_PRIVACY") == "1";
     const bool testAudit = qgetenv("ANTYX_TEST_AUDIT") == "1";
-    QTimer::singleShot((diagnostic || testPrivacy || testAudit) ? 90000 : 10000, &app, [] {
+    QTimer::singleShot((diagnostic || testPrivacy || testAudit || qEnvironmentVariableIntValue("ANTYX_TEST_DEKTES")) ? 90000 : 10000, &app, [] {
         qCritical() << "Délai global dépassé";
         std::_Exit(EXIT_FAILURE);
     });
@@ -100,7 +102,7 @@ int main(int argc, char **argv)
     auto *sandboxie = fenetre.findChild<QAction *>("sandboxieStatus");
 
     VERIFIER(arbre && recherche && titre && journal && lancerBoite
-             && badgeSession && resumePerms && controle && confidentialite && centreAudit && sandboxie,
+             && badgeSession && resumePerms && controle && confidentialite && !centreAudit && sandboxie,
              "Composant principal absent");
 
     // Contrôles de mise en page compacte et de ressources.
@@ -159,9 +161,12 @@ int main(int argc, char **argv)
     VERIFIER(lancerBoite->isEnabled(), "Lancer en boîte indisponible sous Linux");
     VERIFIER(controle->isEnabled(), "Diagnostic Linux indisponible sous Linux");
     VERIFIER(confidentialite->isEnabled(), "Contrôle confidentialité indisponible sous Linux");
-    VERIFIER(centreAudit->isEnabled(), "Centre d'audit indisponible sous Linux");
+
     VERIFIER(fenetre.findChild<QPushButton *>("runPrivacyBtn") != nullptr,
              "Bouton Tester confidentialité absent");
+    VERIFIER(confidentialite->text().contains("Dektès")
+        && fenetre.findChild<QPushButton *>("runPrivacyBtn")->text()==confidentialite->text()
+        && QFile::exists(":/dektes/session.mjs"), "Dektès absent du lanceur");
     auto *tools = fenetre.findChild<QMenu*>("toolsMenu");
     VERIFIER(tools && tools->actions().size() == 3 && tools->actions().first() == confidentialite
              && !fenetre.findChild<QPushButton*>("runAuditBtn") && !fenetre.findChild<QPushButton*>("runDiagBtn"),
@@ -189,9 +194,10 @@ int main(int argc, char **argv)
         VERIFIER(!AuditCenterDialog::parseAuditJson(R"({"version":"1.0","mode":"bad"})", badRep),
                  "Mode audit invalide accepté à tort");
 
-        centreAudit->trigger();
+        AuditCenterDialog historical(&fenetre);
+        auto *auditDlg = &historical;
+        auditDlg->show();
         QApplication::processEvents();
-        auto *auditDlg = dynamic_cast<AuditCenterDialog *>(fenetre.findChild<QDialog *>("auditDialog"));
         VERIFIER(auditDlg && auditDlg->isVisible(), "Dialogue Centre d'audit non ouvert");
         VERIFIER(auditDlg->loadReport(rep1), "Chargement rapport 1 échoué");
         auto *auditScore = auditDlg->findChild<QLabel *>("auditScore");
@@ -530,7 +536,7 @@ int main(int argc, char **argv)
              "Lancer en boîte indisponible sous Windows");
     VERIFIER(!controle->isEnabled(), "Diagnostic Linux activé sous Windows");
     VERIFIER(!confidentialite->isEnabled(), "Contrôle confidentialité activé sous Windows");
-    VERIFIER(!centreAudit->isEnabled(), "Centre d'audit activé sous Windows");
+
     VERIFIER(!diagnostic, "Diagnostic Linux demandé sous Windows");
     VERIFIER(sandboxie->isEnabled(), "Diagnostic Sandboxie indisponible sous Windows");
 
@@ -588,10 +594,31 @@ int main(int argc, char **argv)
     }
 
 #if defined(Q_OS_LINUX)
+    if (qEnvironmentVariableIntValue("ANTYX_TEST_DEKTES") == 1) {
+        auto *button = fenetre.findChild<QPushButton *>("runPrivacyBtn");
+        auto *status = fenetre.findChild<QLabel *>("appStatus");
+        auto *stop = fenetre.findChild<QPushButton *>("appStop");
+        VERIFIER(button && status && stop, "Commandes Dektès manquantes");
+        button->click();
+        VERIFIER(!button->isEnabled(), "Double lancement Dektès possible");
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < 18000 && status->property("state").toString() == "starting")
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
+        VERIFIER(status->property("state").toString() == "running", "Démarrage Dektès échoué" << status->text());
+        stop->click();
+        elapsed.restart();
+        while (elapsed.elapsed() < 5000 && !button->isEnabled())
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
+        VERIFIER(button->isEnabled(), "Arrêt Dektès échoué");
+    }
     if (testPrivacy) {
-        confidentialite->trigger();
+        // Keep the retired dialog's regression suite independent of the new entry point.
+        PrivacyCheckDialog legacy(&fenetre, {}, []{}, []{ return std::optional<QString>(QString()); }, []{});
+        legacy.show();
+        legacy.startLocalScan();
         QApplication::processEvents();
-        auto *privDlg = fenetre.findChild<QDialog *>("privacyDialog");
+        QDialog *privDlg = &legacy;
         VERIFIER(privDlg && privDlg->isVisible(), "Dialogue de confidentialité absent");
         auto *scoreLbl = privDlg->findChild<QLabel *>("privacyScore");
         auto *privTree = privDlg->findChild<QTreeWidget *>("privacyResults");
@@ -657,9 +684,10 @@ int main(int argc, char **argv)
         QApplication::processEvents();
     }
     if (testAudit) {
-        centreAudit->trigger();
+        AuditCenterDialog historical(&fenetre);
+        auto *auditDlg = &historical;
+        auditDlg->show();
         QApplication::processEvents();
-        auto *auditDlg = dynamic_cast<AuditCenterDialog *>(fenetre.findChild<QDialog *>("auditDialog"));
         VERIFIER(auditDlg && auditDlg->isVisible(), "Centre d'audit non ouvert");
         auto *auditStatus = auditDlg->findChild<QLabel *>("auditStatus");
         auto *auditTree = auditDlg->findChild<QTreeWidget *>("auditTree");

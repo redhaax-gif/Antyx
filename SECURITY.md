@@ -21,6 +21,6 @@ Voir le [modèle de menace](docs/security/threat-model.md).
 En mode SOCKS5, un repli vers une connexion directe, une résolution du domaine par l’hôte, ou le démarrage malgré une liste invalide constituent des défaillances critiques. Tester avec des relais locaux et des fichiers sans secrets. Voir le [modèle de menace](docs/security/threat-model.md) et les [tests réseau](docs/security/network.md).
 
 
-### Comparaison avant et après
+### Dektès dans Antyx
 
-Signalez comme critique tout lancement du programme choisi sur l’hôte pendant la comparaison ou toute sortie Internet de la page locale. Signalez comme élevé un accès encore possible présenté comme bloqué, un score affiché après interruption ou un test externe sans confirmation. Les mesures de la comparaison sont décrites dans le [modèle de menace](docs/security/threat-model.md).
+Signalez comme critique tout lancement d’un profil sur l’hôte, tout accès au profil personnel ou toute sortie du scanner sans accord. Signalez aussi toute mesure incertaine affichée comme une protection. Les deux profils partagent une boîte temporaire. Cette comparaison ne constitue pas un test de résistance de Bubblewrap. Voir le [guide](docs/GUIDE.md#vérifier-lisolation-et-la-confidentialité).

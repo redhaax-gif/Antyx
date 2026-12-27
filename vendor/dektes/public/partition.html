@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>Dektès · Stockage</title>
+Vérification du stockage local. Cette fenêtre se ferme automatiquement.
+<script>
+const origin='OPPOSITE'
+const topLevel=window===window.top
+const client=topLevel?window.opener:window.parent
+const token=location.hash.slice(1)
+if(client&&/^[a-f0-9]{32}$/.test(token)){
+  const key='dektes_partition_'+token
+  const send=state=>client.postMessage({token,state},origin)
+  function clean(){
+    try{localStorage.removeItem(key)}catch{}
+  }
+  if(topLevel){
+    const finish=()=>{clean();window.close()}
+    window.addEventListener('pagehide',clean)
+    window.addEventListener('message',e=>{
+      if(e.origin===origin&&e.source===client&&e.data===token)finish()
+    })
+    setTimeout(finish,5500)
+    try{
+      localStorage.setItem(key,'1')
+      send(localStorage.getItem(key)==='1'?'ready':'error')
+    }catch{send('error')}
+  }else{
+    try{
+      const shared=localStorage.getItem(key)==='1'
+      if(shared)send('shared')
+      else{
+        localStorage.setItem(key,'2')
+        const ok=localStorage.getItem(key)==='2'
+        clean()
+        send(ok?'split':'error')
+      }
+    }catch{send('error')}
+  }
+}
+</script>

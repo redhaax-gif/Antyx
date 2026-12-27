@@ -588,6 +588,9 @@ def filtered_command(args, endpoint, custom_exe=None):
 
 
 def run(raw_arg, on_display=None):
+    dektes = os.environ.get('ANTYX_DEKTES') == '1'
+    if dektes and raw_arg != '/usr/lib/firefox/firefox':
+        return 69
     allow = os.environ.get('ANTYX_ALLOW', '')
     gateway_env = {'ANTYX_ALLOW': allow}
     if 'ANTYX_SOCKS5' in os.environ:
@@ -674,6 +677,13 @@ def run(raw_arg, on_display=None):
                         '--dir', '/run/antyx', '--ro-bind',
                         str(Path(__file__).with_name('bridge.py')), '/run/antyx/bridge.py',
                         '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py', '--offline']
+                if dektes:
+                    until = time.monotonic() + 18
+                    bundle = Path(__file__).with_name('dektes')
+                    extra = ['--ro-bind', str(bundle), '/run/antyx/dektes',
+                             '--ro-bind', str(bundle / 'hosts'), '/etc/hosts',
+                             '--setenv', 'ANTYX_DEKTES', '1']
+                    args[args.index('--'):args.index('--')] = extra
                 client = sp.Popen(args,
                                   env={}, cwd=tmp, pass_fds=pass_fds,
                                   stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,

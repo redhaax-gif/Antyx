@@ -105,9 +105,23 @@ async def firefox(port=None):
     (profile / 'user.js').write_text(''.join(
         f'user_pref("{key}", {json.dumps(value)});\n' for key, value in settings.items()
     ), encoding='ascii')
+    url = 'about:blank'
+    scanner = None
+    if os.environ.get('ANTYX_DEKTES') == '1':
+        import re
+        scanner = await asyncio.create_subprocess_exec(
+            '/usr/bin/node', '/run/antyx/dektes/session.mjs',
+            'filtered' if port else 'offline', stdout=asyncio.subprocess.PIPE)
+        url = (await asyncio.wait_for(scanner.stdout.readline(), 10)).decode('ascii').strip()
+        if not re.fullmatch(r'https?://127[.]0[.]0[.]1:[0-9]{1,5}', url):
+            return 69
     app = await asyncio.create_subprocess_exec(
-        FIREFOX, '-no-remote', '-profile', str(profile), 'about:blank')
-    return await app.wait()
+        FIREFOX, '-no-remote', '-profile', str(profile), url)
+    if scanner is None:
+        return await app.wait()
+    await asyncio.wait([asyncio.create_task(child.wait()) for child in (app, scanner)],
+                       return_when=asyncio.FIRST_COMPLETED)
+    return app.returncode if app.returncode is not None else 69
 
 
 if __name__ == '__main__':

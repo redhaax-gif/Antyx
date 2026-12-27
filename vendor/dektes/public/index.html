@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Dektès — Diagnostic de confidentialité</title>
+<link rel="icon" href="data:,">
+<style>/*STYLE*/</style>
+<body data-hosted="no" data-peer="">
+<header><div class="wrap bar">
+<strong><svg width="39" height="32" viewBox="0 0 42 32" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M1 16Q21 -9 41 16Q21 41 1 16Z"/><circle cx="21" cy="16" r="8"/><circle cx="21" cy="16" r="2" fill="currentColor"/></svg>Dektès</strong>
+<span id="mode"></span><button id="about">Comment ça marche ?</button></div></header>
+<main class="wrap">
+<section class="hero">
+<svg id="print" viewBox="-180 -150 360 300" aria-hidden="true"></svg>
+<div class="eyebrow">Diagnostic de confidentialité</div>
+<h1>Que révèle votre navigateur ?</h1>
+<p id="intro">Examinez les informations accessibles à une page web, puis comparez deux configurations. Les résultats restent dans cet onglet.</p>
+<button id="run">Lancer l’analyse <b>↗</b></button>
+<button id="import">Importer une référence</button><input id="file" type="file" accept=".json" hidden>
+<section id="internet" hidden>
+<label><input type="checkbox" id="live" autocomplete="off"> Mesurer ma connexion Internet</label>
+<small>ipify, IPQuery et ipapi.is verront votre IP de sortie. dnscheck.tools observera les résolveurs. Cloudflare STUN peut voir une autre IP via WebRTC. Les services reçoivent aussi les métadonnées des requêtes. Le bilan reste dans cet onglet. Cette option présélectionne les vérifications locales ci-dessous.</small>
+<div id="liveOptions" hidden>
+<label><input type="checkbox" id="dnsLive" autocomplete="off" checked> DNS réel</label>
+<label><input type="checkbox" id="stunLive" autocomplete="off" checked> UDP et WebRTC externes</label>
+<label>Résolveur attendu, facultatif <input id="dnsRef" placeholder="IPv4 ou IPv6" autocomplete="off"></label>
+</div></section>
+<div id="extended" hidden><label><input id="full" type="checkbox"> Vérifications locales approfondies</label>
+<small>Active WebRTC local, un témoin de 15 minutes et, si disponible, une fenêtre de comparaison. Les essais du laboratoire ne sont jamais comptés comme observations réelles.</small></div>
+<details id="route"><summary>Options de diagnostic</summary>
+<label><input type="checkbox" id="ice"> Tester WebRTC et UDP entre deux pairs de cet onglet, sans serveur STUN. Peut provoquer du trafic sur le réseau local.</label>
+<div id="online" hidden>
+<label id="partitionOption" hidden><input type="checkbox" id="partition"> Comparer le stockage entre deux sites locaux. Ouvre une fenêtre témoin temporaire.</label>
+<label><input type="checkbox" id="persist"> Déposer un témoin fixe de 15 minutes pour une seconde visite.</label>
+<span id="ipField"><input id="ip" placeholder="IPv4 ou IPv6" aria-label="Adresse attendue" autocomplete="off"> Comparaison locale</span></div></details>
+<div id="status" role="status"></div>
+</section>
+<noscript>Activez JavaScript pour lancer une analyse.</noscript>
+<section id="balance" hidden>
+<section id="proof" hidden>
+<h2 id="proofTitle"></h2>
+<p id="breakdown"></p>
+<details><summary>Voir les vérifications de laboratoire</summary><div id="trace"></div></details>
+</section>
+<section id="lab" hidden>
+<h2>Sur cette machine</h2>
+<p>Échanges entre deux points locaux de Dektès, sans accès Internet. Ces tests complémentaires ne valident ni la sortie publique ni le DNS du navigateur.</p>
+<div id="labResults"></div>
+</section>
+<div id="findings"></div>
+<details id="limits"><summary id="limitTitle"></summary><div id="reasons"></div></details>
+<div id="counts"></div>
+<p id="delta"></p>
+<button id="save">Exporter les états (.json)</button><button id="reset">Effacer le bilan</button>
+</section>
+<div class="tools">
+<h2 id="heading">Contrôles disponibles</h2>
+<input type="search" id="search" aria-label="Rechercher un contrôle" placeholder="Rechercher…">
+<select id="filter" aria-label="Filtrer les résultats"><option value="">Tous les contrôles</option><option value="priority">Prioritaires</option></select>
+</div>
+<div id="list"></div>
+<footer>Dektès &nbsp; / &nbsp; Logiciel libre · GPLv3</footer>
+</main>
+<dialog id="help"><form method="dialog"><button>Fermer</button></form>
+<h2>Lire le bilan</h2>
+<p>Une donnée exposée est accessible dans ce contexte. Cela ne prouve ni une fuite vers un tiers ni votre identification. « Refusé » indique un refus observé. « Absent » signifie que le signal manque. Un constat apporte du contexte.</p>
+<p>Un résultat indéterminé ou non testé ne prouve aucune protection. Ouvrez chaque ligne pour consulter le critère du catalogue. Certaines mesures sont partielles.</p>
+<h3>Comparer deux configurations</h3>
+<p>Relancez dans cet onglet pour comparer les valeurs à la première analyse. Pour changer de profil, exportez les états puis importez le fichier dans l’autre profil. Seuls les changements d’état seront comparés. Gardez la même taille de fenêtre et la même version du navigateur.</p>
+<h3>Confidentialité</h3>
+<p>Seul le mode Internet interroge les services tiers indiqués avant le lancement. Le site témoin de stockage est affiché si configuré. Les essais créent puis suppriment des témoins de stockage. Une fermeture brutale peut en laisser. La caméra, le micro et la position ne sont jamais activés. Les résultats affichés et les fichiers exportés peuvent être sensibles.</p>
+<p>Un hébergeur voit les requêtes habituelles, dont votre adresse réseau. Pour travailler hors ligne, utilisez le fichier autonome.</p>
+</dialog>
+<script>/*APP*/</script>
+</body></html>
