@@ -24,47 +24,43 @@ async function serve(profile, adapter) {
   return {server, url:(secure?'https':'http')+'://127.0.0.1:'+server.address().port}
 }
 
-let complete
-const pending = new Promise(resolve=>{complete=resolve})
-const allowed = new Set(['visible','info','absent','blocked','skip','unknown'])
-const first = await serve(referenceDir, {
-  script: `(async()=>{
-    $('full').click()
-    await scan()
-    if(current)await fetch('/antyx/reference',{method:'POST',body:JSON.stringify(reduced(current))})
-  })()`,
-  reference(req,res,fail) {
-    if(req.method!=='POST'||req.headers.origin!==first.url||!(Number(req.headers['content-length'])<=2048))return fail(403)
-    let data=''
-    req.on('data',chunk=>{data+=chunk})
-    req.on('end',()=>{
-      try{
-        const {version,states}=JSON.parse(data)
-        if(version!==1||!Array.isArray(states)||states.length!==127||!states.every(s=>allowed.has(s)))return fail(400)
-        res.end()
-        complete(JSON.stringify({version,states}))
-      }catch{fail(400)}
-    })
-  }
-})
-const reference=spawn('/usr/lib/firefox/firefox',['-headless','-no-remote','-profile',referenceDir,first.url],{stdio:'ignore'})
-reference.once('exit',()=>complete(null))
-const deadline=setTimeout(()=>complete(null),30000)
-pending.then(()=>{
-  clearTimeout(deadline)
-  first.server.close()
-  if(reference.exitCode===null)reference.kill()
-})
 const script=readFileSync(new URL('./compare.js',import.meta.url),'utf8')
-const second=await serve('/tmp/home/profile',{
-  script:'const antyxFiltered='+filtered+';\n'+script,
-  reference(req,res,fail){
-    if(req.method!=='GET'||req.headers['sec-fetch-site']!=='same-origin')return fail(403)
-    pending.then(data=>{
-      if(!data)return fail(503)
-      res.setHeader('Content-Type','application/json')
-      res.end(data)
-    })
+const allowed=new Set(['visible','info','absent','blocked','skip','unknown','lab'])
+
+async function measure(profile, live){
+  let complete
+  const pending=new Promise(resolve=>{complete=resolve})
+  const {server,url}=await serve(profile,{
+    script:'const antyxLive='+live+';\n'+script,
+    reference(req,res,fail){
+      if(req.method!=='POST'||req.headers.origin!==url||!(Number(req.headers['content-length'])<=280000))return fail(403)
+      let data=''
+      req.setEncoding('utf8')
+      req.on('data',chunk=>{data+=chunk})
+      req.on('end',()=>{
+        try{
+          const rows=JSON.parse(data)
+          if(!Array.isArray(rows)||rows.length!==127||!rows.every(r=>
+            Array.isArray(r)&&r.length===2&&allowed.has(r[0])&&typeof r[1]==='string'&&r[1].length<=512))return fail(400)
+          res.end()
+          complete(rows)
+        }catch{fail(400)}
+      })
+    }
+  })
+  const child=spawn('/usr/lib/firefox/firefox',['-headless','-no-remote','-profile',profile,url],{stdio:'ignore'})
+  child.once('exit',()=>complete(null))
+  const deadline=setTimeout(()=>complete(null),50000)
+  try{
+    const rows=await pending
+    if(!rows)throw Error('Analyse interrompue')
+    return rows
+  }finally{
+    clearTimeout(deadline)
+    server.close()
+    if(child.exitCode===null)child.kill()
   }
-})
-console.log(second.url)
+}
+const live=filtered&&process.argv[3]==='ip'
+const [before,after]=await Promise.all([measure(referenceDir,false),measure('/tmp/home/profile',live)])
+console.log(JSON.stringify({secure,live,before,after}))

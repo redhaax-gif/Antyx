@@ -121,13 +121,15 @@ Pour compiler également le contrôle réseau en Rust 1.74+, ajoutez
 
 Sous Linux, choisissez les règles réseau puis cliquez sur **Analyser avec Dektès** dans le bandeau ou dans **Outils**. Fermez la session en cours si le bouton est grisé. Ce bouton sélectionne Firefox natif, même si vous aviez choisi un autre programme.
 
-Dektès est inclus dans Antyx. Il faut Node.js 22 dans `/usr/bin/node`, Firefox natif, Python 3, Xephyr, Bubblewrap et xwininfo. OpenSSL et `certutil` (paquet `libnss3-tools`) permettent le HTTPS local. Une version portable de `certutil` peut aussi être placée dans `dektes-tools/` à côté du binaire Antyx. À défaut, le diagnostic utilise HTTP local et signale la limite.
+Dektès est inclus dans Antyx. Il faut Node.js 22 dans `/usr/bin/node`, Firefox natif, Python 3 et Bubblewrap. OpenSSL et `certutil` (paquet `libnss3-tools`) permettent le HTTPS local. Une version portable de `certutil` peut aussi être placée dans `dektes-tools/` à côté du binaire Antyx. À défaut, le diagnostic utilise HTTP local et signale la limite.
 
-**Lire la comparaison.** Dektès ouvre deux profils jetables dans la même boîte. La référence est un Firefox standard sans interface, sans proxy et sans accès Internet. La fenêtre visible utilise les protections Firefox et la route sélectionnée. Les profils personnels restent fermés. Seuls les 127 états de la référence sont transmis à la page de comparaison. Un écart peut provenir de l’affichage. Ce test ne mesure ni votre profil personnel ni les accès système d’un autre logiciel.
+**Lire la grille.** Les deux profils Firefox temporaires fonctionnent sans fenêtre dans la même boîte. La référence standard reste hors ligne. Le second profil utilise les protections d’Antyx. La grille affiche les deux états et la valeur observée sur le profil durci. Sélectionnez une ligne pour voir les deux observations et la méthode. La recherche porte aussi sur les détails. Le filtre **États différents** compare les statuts, sans compter les simples variations de valeur.
 
-**Réseau.** Le serveur écoute sur la boucle locale privée de la boîte. La première analyse est locale. En mode filtré, cochez **Mesurer ma connexion Internet** puis relancez pour interroger les services IP autorisés. Les noms possibles sont `api.ipify.org`, `api6.ipify.org`, `api64.ipify.org`, `api.ipquery.io` et `api.ipapi.is`. Aucun nom n’est ajouté automatiquement. Les tests DNS dynamiques et STUN restent indisponibles. Un résultat manquant ne prouve aucune protection.
+**Interpréter les résultats.** « Exposé » indique une donnée lisible par la page. « Labo seul » indique une vérification par témoin local qui ne mesure pas votre sortie réelle. Les résultats incertains, non testés ou de laboratoire sont exclus du nombre de contrôles interprétables. L’absence de fenêtre peut influencer les résultats graphiques. Cette comparaison ne mesure ni votre profil personnel ni les accès système d’un autre logiciel.
 
-**Arrêter** ferme les deux profils et le serveur. Les téléchargements réalisés dans la boîte sont temporaires. Pour tester localement le paquet et la comparaison sur Mint avec un affichage X11 actif, utilisez ces commandes depuis le dépôt.
+**Réseau.** Le serveur écoute sur la boucle locale privée de la boîte. En mode filtré, choisissez **Local uniquement** ou **Inclure la mesure IP** au démarrage pour interroger les services autorisés depuis le profil durci. Les noms possibles sont `api.ipify.org`, `api6.ipify.org`, `api64.ipify.org`, `api.ipquery.io` et `api.ipapi.is`. Aucun nom n’est ajouté automatiquement. Les tests DNS dynamiques et STUN restent indisponibles. Un résultat manquant ne prouve aucune protection.
+
+Les deux profils et le serveur se ferment à la fin de la mesure ou avec **Annuler**. Pour tester localement le paquet et la comparaison sur Mint, utilisez ces commandes depuis le dépôt.
 
 ```sh
 ANTYX_TEST_DEKTES=1 python3 tests/test_dektes.py

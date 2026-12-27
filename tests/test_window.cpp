@@ -611,6 +611,36 @@ int main(int argc, char **argv)
         while (elapsed.elapsed() < 5000 && !button->isEnabled())
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
         VERIFIER(button->isEnabled(), "Arrêt Dektès échoué");
+        auto *report = fenetre.findChild<QDialog *>("dektesDialog");
+        VERIFIER(report && report->isVisible(), "Grille native Dektès absente");
+        auto *grid = report->findChild<QTreeWidget *>("privacyResults");
+        auto *detail = report->findChild<QPlainTextEdit *>("privacyDetail");
+        VERIFIER(grid && detail && grid->topLevelItemCount()==0, "Mesures après annulation");
+        report->close();
+        button->click();
+        elapsed.restart();
+        while (elapsed.elapsed()<70000 && !button->isEnabled()) {
+            QApplication::processEvents();
+            QThread::msleep(25);
+        }
+        VERIFIER(grid->topLevelItemCount()==127 && grid->columnCount()==4, "Comparaison Dektès incomplète" << status->text());
+        for (int i=0;i<127;++i) {
+            auto *item=grid->topLevelItem(i);
+            grid->setCurrentItem(item);
+            VERIFIER(!item->text(0).isEmpty() && !item->text(1).isEmpty() && !item->text(2).isEmpty()
+                     && !item->text(3).isEmpty() && detail->toPlainText().contains(item->text(0)), "Détail manquant" << i);
+        }
+        auto *query=report->findChild<QLineEdit *>();
+        VERIFIER(query, "Recherche Dektès absente");
+        query->setText("WebRTC");
+        VERIFIER(grid->currentItem() && detail->toPlainText().contains("WebRTC",Qt::CaseInsensitive), "Recherche sans résultat");
+        query->clear();
+        grid->setCurrentItem(grid->topLevelItem(6));
+        grid->scrollToTop();
+        QApplication::processEvents();
+        const auto capture=qEnvironmentVariable("ANTYX_DEKTES_SCREENSHOT");
+        if (!capture.isEmpty()) VERIFIER(report->grab().save(capture), "Capture Dektès impossible");
+        report->close();
     }
     if (testPrivacy) {
         // Keep the retired dialog's regression suite independent of the new entry point.

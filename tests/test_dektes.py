@@ -1,4 +1,5 @@
 """Integration with native Mint Firefox, no Internet necessary."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -41,54 +42,36 @@ class Dektes(unittest.TestCase):
                               cwd=tmp,env=env,timeout=5)
                 self.assertEqual(result.returncode,69)
 
-    @unittest.skipUnless(os.getenv('ANTYX_TEST_DEKTES')=='1','requires X11 + Mint Firefox')
+    @unittest.skipUnless(os.getenv('ANTYX_TEST_DEKTES')=='1','requires Mint Firefox')
     def test_browser(self):
         with tempfile.TemporaryDirectory() as tmp:
             extract(Path(tmp))
-            code = """
-import launcher, os, subprocess, signal, time
-def verify(display,cookie):
-    def wait():
-        for i in range(250):
-            tree=subprocess.check_output(['/usr/bin/xwininfo','-root','-tree'],
-                env={'DISPLAY':':'+display,'XAUTHORITY':str(cookie),'LANG':'C.UTF-8'})
-            tls_ok = not os.getenv('REQUIRE_TLS') or b'HTTPS' in tree
-            if tls_ok and b'Comparaison' in tree and b'127' in tree:
-                import re
-                match=re.search(rb'127[^0-9]{1,14}([0-9]+)[^0-9]{1,40}([0-9]+)[^0-9]{1,40}([0-9]+)',next(line for line in tree.splitlines() if b'Comparaison' in line))
-                if match:
-                    print('COMPARISON_OK', *map(int,match.groups()),flush=True)
-                break
-            time.sleep(.2)
-        launcher.request_stop()
-    import threading
-    threading.Thread(target=wait,daemon=True).start()
-signal.signal(signal.SIGTERM,launcher.request_stop)
-raise SystemExit(launcher.run('/usr/lib/firefox/firefox',verify))
-"""
-            env={k:os.environ[k] for k in ('DISPLAY','HOME','XAUTHORITY','PATH') if k in os.environ}
-            env['ANTYX_DEKTES']='1'
-            for filtered in (False,True):
-                if filtered:
-                    env['ANTYX_ALLOW']='example.com'
-                self.check_session(tmp,env,code)
+            # No X11 or Wayland connection is available during either measurement.
+            env={'ANTYX_DEKTES':'1', 'PATH':'/usr/bin:/bin'}
+            self.check_session(tmp,env)
+            self.check_session(tmp,dict(env,ANTYX_ALLOW='example.com'))
             certutil = ROOT/'build/dektes-tools/certutil'
             if certutil.is_file():
                 shutil.copy(certutil,Path(tmp)/'dektes/certutil')
-                del env['ANTYX_ALLOW']
-                env['REQUIRE_TLS']='1'
-                self.check_session(tmp,env,code)
+                self.check_session(tmp,env,True)
 
-    def check_session(self,tmp,env,code):
-        result=sp.run(['/usr/bin/python3','-B','-c',code],env=env,cwd=tmp,
-                      timeout=65,stdout=sp.PIPE)
+    def check_session(self,tmp,env,tls=False):
+        result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','/usr/lib/firefox/firefox'],
+                      env=env,cwd=tmp,timeout=80,stdout=sp.PIPE)
         self.assertEqual(result.returncode,0)
-        self.assertIn(b'COMPARISON_OK ',result.stdout)
-        line=next(row for row in result.stdout.splitlines() if row.startswith(b'COMPARISON_OK '))
-        counts=list(map(int,line.split()[1:]))
-        print('filtered' if 'ANTYX_ALLOW' in env else 'offline', counts)
-        self.assertEqual(sum(counts),127)
-        self.assertGreater(counts[0],80)
+        lines=result.stdout.splitlines()
+        self.assertIn(b'READY',lines)
+        self.assertIn(lines[-1], [b'DONE HTTPS'] if tls else [b'DONE HTTPS',b'DONE HTTP'])
+        rows=[json.loads(line[4:]) for line in lines if line.startswith(b'ROW ')]
+        self.assertEqual([row[0] for row in rows],list(range(127)))
+        for col in (1,2):
+            states=[row[col][0] for row in rows]
+            self.assertTrue(all(row[col][1] for row in rows))
+            counts=[states.count(k) for k in ('unknown','skip','lab')]
+            measured=127-sum(counts)
+            print(lines[-1],col,measured,counts)
+            self.assertGreater(measured,80)
+        self.assertNotIn(b'127.0.0.1:',result.stdout)
 
 if __name__=='__main__':
     unittest.main()

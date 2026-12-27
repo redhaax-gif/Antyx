@@ -1,5 +1,6 @@
 """One isolated X11 ELF client per disposable Linux session."""
 import ctypes
+import json
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -536,7 +537,6 @@ def _drain_gateway(gateway, pending: bytes):
 def command(target, display, cookie, target_fd=None):
     if isinstance(target, str):
         target = resolve_target(target)
-    sock = '/tmp/.X11-unix/X' + display
     args = [
         '/usr/bin/bwrap',
         '--unshare-user', '--unshare-net', '--unshare-ipc',
@@ -561,11 +561,11 @@ def command(target, display, cookie, target_fd=None):
     if target.bind_single:
         src = f'/proc/self/fd/{target_fd}' if target_fd is not None else target.host_path
         args.extend(['--dir', '/run/antyx', '--ro-bind', src, target.sandbox_exe])
+    if display is not None:
+        sock = '/tmp/.X11-unix/X' + display
+        args.extend(['--ro-bind', sock, sock, '--ro-bind', str(cookie), '/run/auth',
+                     '--setenv', 'DISPLAY', ':' + display, '--setenv', 'XAUTHORITY', '/run/auth'])
     args.extend([
-        '--ro-bind', sock, sock,
-        '--ro-bind', str(cookie), '/run/auth',
-        '--setenv', 'DISPLAY', ':' + display,
-        '--setenv', 'XAUTHORITY', '/run/auth',
         '--setenv', 'HOME', '/tmp/home',
         '--setenv', 'LANG', 'C.UTF-8',
         '--setenv', 'PATH', '/usr/bin:/bin',
@@ -587,6 +587,65 @@ def filtered_command(args, endpoint, custom_exe=None):
         '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'] + ([custom_exe] if custom_exe else [])
 
 
+def measure_dektes(target, tmp, gateway, endpoint, pending):
+    bundle = Path(__file__).with_name('dektes')
+    args = command(target, None, None)[:-2]
+    args.extend(['--dir', '/run/antyx', '--ro-bind', str(bundle), '/run/antyx/dektes',
+                 '--ro-bind', str(bundle / 'hosts'), '/etc/hosts',
+                 '--ro-bind', str(bundle.parent / 'bridge.py'), '/run/antyx/bridge.py',
+                 '--setenv', 'ANTYX_DEKTES', '1'])
+    if gateway:
+        args.extend(['--ro-bind', str(endpoint), '/run/antyx/connect'])
+        if os.environ.get('ANTYX_MEASURE') == 'ip':
+            args.extend(['--setenv', 'ANTYX_MEASURE', 'ip'])
+    args.extend(['--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'])
+    if not gateway:
+        args.append('--offline')
+    child = sp.Popen(args, env={}, cwd=tmp, stdin=sp.DEVNULL, stdout=sp.PIPE,
+                     stderr=sp.DEVNULL, close_fds=True, preexec_fn=child_guard)
+    try:
+        if not _write_stdout_line('READY'):
+            return 69
+        deadline = time.monotonic() + 65
+        data = bytearray()
+        while not stopping and time.monotonic() < deadline:
+            if gateway:
+                ok, pending, eof = _drain_gateway(gateway, pending)
+                if not ok or eof or gateway.poll() is not None:
+                    return 69
+            if not select.select([child.stdout], [], [], .08)[0]:
+                continue
+            chunk = os.read(child.stdout.fileno(), 16384)
+            if chunk:
+                data.extend(chunk)
+                if len(data) > 560000:
+                    return 69
+                continue
+            if child.wait(timeout=2) != 0:
+                return 69
+            report = json.loads(data)
+            if not isinstance(report, dict):
+                return 69
+            for key in ('before', 'after'):
+                rows = report.get(key)
+                if not isinstance(rows, list) or len(rows) != 127:
+                    return 69
+                for index, row in enumerate(rows):
+                    if (not isinstance(row, list) or len(row) != 2 or
+                            row[0] not in ('visible','info','absent','blocked','skip','unknown','lab') or
+                            not isinstance(row[1], str) or len(row[1]) > 512):
+                        return 69
+                    if index in (0, 1, 3, 9) and row[0] == 'visible':
+                        row[1] = 'Adresse masquée'
+            for i, pair in enumerate(zip(report['before'], report['after'])):
+                if not _write_stdout_line('ROW ' + json.dumps([i, *pair])):
+                    return 69
+            return 0 if _write_stdout_line('DONE ' + ('HTTPS' if report.get('secure') else 'HTTP')) else 69
+        return 0 if stopping else 69
+    finally:
+        stop(child)
+
+
 def run(raw_arg, on_display=None):
     dektes = os.environ.get('ANTYX_DEKTES') == '1'
     if dektes and raw_arg != '/usr/lib/firefox/firefox':
@@ -597,23 +656,23 @@ def run(raw_arg, on_display=None):
         if not allow or not os.environ['ANTYX_SOCKS5']:
             return 69
         gateway_env['ANTYX_SOCKS5'] = os.environ['ANTYX_SOCKS5']
-    x11 = _load_libx11()
+    x11 = None if dektes else _load_libx11()
     raw_screen = os.environ.get('ANTYX_SCREEN', '')
     if raw_screen:
         if raw_screen not in ('1024x700', '1280x800', '1600x900'):
             return 69
         size = raw_screen
     else:
-        size = _auto_screen_size(x11)
+        size = None if dektes else _auto_screen_size(x11)
     custom = os.environ.get('ANTYX_PROXY_APP', '')
     if custom and (not allow or not custom.startswith('/') or custom != raw_arg
                    or custom == '/usr/lib/firefox/firefox'):
         return 69
     if allow and not custom and raw_arg != '/usr/lib/firefox/firefox':
         return 69
-    if not os.environ.get('DISPLAY'):
+    if not dektes and not os.environ.get('DISPLAY'):
         return 69
-    for exe in ('Xephyr', 'bwrap', 'xwininfo'):
+    for exe in (('bwrap', 'node') if dektes else ('Xephyr', 'bwrap', 'xwininfo')):
         if not os.access('/usr/bin/' + exe, os.X_OK):
             return 69
     try:
@@ -649,6 +708,9 @@ def run(raw_arg, on_display=None):
                         return 69
                     os.set_blocking(gateway.stdout.fileno(), False)
                     pending = b''
+                if dektes:
+                    return measure_dektes(target, tmp, gateway, endpoint if gateway else None,
+                                          pending if gateway else b'')
                 title = target.label + (' — isolé (filtré)' if allow else ' — isolé')
                 server = sp.Popen(['/usr/bin/Xephyr', '-displayfd', '1', '-auth', str(cookie),
                                    '-screen', size, '-resizeable', '-nolisten', 'tcp', '-noreset',
@@ -677,13 +739,6 @@ def run(raw_arg, on_display=None):
                         '--dir', '/run/antyx', '--ro-bind',
                         str(Path(__file__).with_name('bridge.py')), '/run/antyx/bridge.py',
                         '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py', '--offline']
-                if dektes:
-                    until = time.monotonic() + 18
-                    bundle = Path(__file__).with_name('dektes')
-                    extra = ['--ro-bind', str(bundle), '/run/antyx/dektes',
-                             '--ro-bind', str(bundle / 'hosts'), '/etc/hosts',
-                             '--setenv', 'ANTYX_DEKTES', '1']
-                    args[args.index('--'):args.index('--')] = extra
                 client = sp.Popen(args,
                                   env={}, cwd=tmp, pass_fds=pass_fds,
                                   stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,

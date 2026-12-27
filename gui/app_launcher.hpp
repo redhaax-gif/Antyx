@@ -1,4 +1,5 @@
 #pragma once
+#include "dektes_dialog.hpp"
 
 #include <QByteArray>
 #include <QCheckBox>
@@ -484,7 +485,20 @@ public:
             setStatus("error", QStringLiteral("Dektès nécessite Firefox natif et Node.js 22 dans /usr/bin."));
             return;
         }
-        startApp(true);
+        bool live = false;
+        if (filteredProfile()) {
+            QMessageBox ask(QMessageBox::Question, "Dektès", "Inclure la mesure de l’adresse IP de sortie ?",
+                            QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, this);
+            ask.setInformativeText("ipify, IPQuery et ipapi.is verront votre IP si leurs domaines sont autorisés. La référence reste locale.");
+            ask.button(QMessageBox::No)->setText("Local uniquement");
+            ask.button(QMessageBox::Yes)->setText("Inclure la mesure IP");
+            ask.button(QMessageBox::Cancel)->setText("Annuler");
+            ask.setDefaultButton(QMessageBox::No);
+            const int answer=ask.exec();
+            if (answer!=QMessageBox::Yes && answer!=QMessageBox::No) return;
+            live=answer==QMessageBox::Yes;
+        }
+        startApp(true,live);
     }
 
     static bool detectFirefoxElf(QString& canonicalOut) {
@@ -1232,12 +1246,13 @@ private:
     }
 
     void handleStdoutLine(const QByteArray& line) {
+        if (measuring_ && report_) report_->ingest(line);
         if (line == "READY") {
             if (!ready_) {
                 ready_ = true;
                 if (startTimer_) startTimer_->stop();
                 if (!stopping_) {
-                    setStatus("running", activeAllowedCount_ > 0
+                    setStatus("running", measuring_ ? QStringLiteral("Dektès analyse les deux profils Firefox en arrière-plan…") : activeAllowedCount_ > 0
                         ? QStringLiteral("Session active (écran privé, HTTPS 443 limité à %1 domaine(s)).").arg(activeAllowedCount_)
                         : QStringLiteral("Application active dans l'écran privé (réseau coupé, session temporaire)."));
                 }
@@ -1279,7 +1294,10 @@ private:
         refreshNetworkView();
     }
 
-    void startApp(bool dektes = false) {
+    DektesDialog *report_ = nullptr;
+    bool measuring_ = false;
+
+    void startApp(bool dektes = false, bool live = false) {
         if (active_) return;
 #if !defined(Q_OS_LINUX)
         setStatus("error", QStringLiteral("Indisponible hors Linux."));
@@ -1369,6 +1387,8 @@ private:
         env.remove(QStringLiteral("ANTYX_ALLOW"));
         env.remove(QStringLiteral("ANTYX_PROXY_APP"));
         env.remove(QStringLiteral("ANTYX_SCREEN"));
+        env.remove(QStringLiteral("ANTYX_MEASURE"));
+        if (dektes && live) env.insert("ANTYX_MEASURE","ip");
         env.remove(QStringLiteral("ANTYX_DEKTES"));
         if (dektes) env.insert(QStringLiteral("ANTYX_DEKTES"), QStringLiteral("1"));
         if (!allowDomains.isEmpty()) {
@@ -1423,6 +1443,9 @@ private:
                 processStdoutChunk(proc_->readAllStandardOutput());
             }
             const bool userStopped = stopping_;
+            const bool wasScan = measuring_;
+            const bool validScan = measuring_ && report_->finish(!stopping_ && exitCode==0 && exitStatus==QProcess::NormalExit);
+            measuring_=false;
             cleanup(false);
             clearSessionAuthorizations();
             if (relayStatusLabel_->property("relayState").toString() != "exhausted") {
@@ -1431,6 +1454,10 @@ private:
             }
             if (userStopped) {
                 setStatus("stopped", QStringLiteral("Application arrêtée (session temporaire et autorisations effacées)."));
+            } else if (wasScan) {
+                setStatus(validScan ? "stopped" : "error", validScan
+                    ? QStringLiteral("Dektès terminé. Profils temporaires et autorisations effacés.")
+                    : QStringLiteral("Dektès interrompu. Aucun bilan complet reçu."));
             } else if (exitStatus == QProcess::NormalExit && exitCode == 0) {
                 setStatus("stopped", QStringLiteral("Application fermée normalement (session temporaire et autorisations effacées)."));
             } else {
@@ -1441,7 +1468,17 @@ private:
             updateControls();
         });
 
-        setStatus("starting", activeAllowedCount_ > 0
+        measuring_ = dektes;
+        if (dektes) {
+            if (!report_) {
+                report_ = new DektesDialog(this);
+                connect(report_, &QDialog::finished, this, [this] {
+                    if (measuring_) requestStop();
+                });
+            }
+            report_->begin(live);
+        }
+        setStatus("starting", dektes ? QStringLiteral("Préparation de Dektès…") : activeAllowedCount_ > 0
             ? (usingRelayList
                 ? QStringLiteral("Vérification des relais SOCKS5 et démarrage dans l'écran privé...")
                 : QStringLiteral("Démarrage dans l'écran privé (HTTPS 443 limité à %1 domaine(s))...").arg(activeAllowedCount_))
@@ -1469,6 +1506,10 @@ private:
     }
 
     void cleanup(bool synchronous) {
+        if (measuring_) {
+            measuring_=false;
+            report_->finish(false);
+        }
         active_ = false;
         stopping_ = false;
         ready_ = false;
