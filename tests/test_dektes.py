@@ -79,7 +79,7 @@ class Dektes(unittest.TestCase):
 
     def check_session(self,tmp,env,tls=False):
         result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','/usr/lib/firefox/firefox'],
-                      env=env,cwd=tmp,timeout=80,stdout=sp.PIPE)
+                      env=env,cwd=tmp,timeout=190 if env.get("ANTYX_MEASURE")=="network" else 80,stdout=sp.PIPE)
         self.assertEqual(result.returncode,0)
         lines=result.stdout.splitlines()
         self.assertIn(b'READY',lines)

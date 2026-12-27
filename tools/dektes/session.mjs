@@ -42,7 +42,8 @@ async function measure(profile, live){
   })
   const child=spawn('/usr/lib/firefox/firefox',['-headless','-no-remote','-profile',profile,url],{stdio:'ignore'})
   child.once('exit',()=>complete(null))
-  const deadline=setTimeout(()=>complete(null),50000)
+  // Two consecutive 65 s scans per profile. Both profiles run concurrently.
+  const deadline=setTimeout(()=>complete(null),live ? 155000 : 50000)
   try{
     const rows=await pending
     if(!rows)throw Error('Analyse interrompue')

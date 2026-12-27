@@ -268,7 +268,7 @@ async def default_resolver(domain: str, port: int):
     # Absolute FQDN (trailing dot) avoids /etc/resolv.conf search-domain spoofing.
     infos = await asyncio.wait_for(
         loop.getaddrinfo(domain + '.', port, family=socket.AF_INET, type=socket.SOCK_STREAM),
-        timeout=DNS_TIMEOUT,
+        timeout=12.0 if os.environ.get('ANTYX_DEKTES') == '1' else DNS_TIMEOUT,
     )
     addrs = []
     for family, _socktype, _proto, _canon, sockaddr in infos:
@@ -284,7 +284,7 @@ async def default_connector(ip_addr: str, port: int):
     # Connect directly to the already-validated IPv4 literal: never triggers a 2nd DNS lookup.
     return await asyncio.wait_for(
         asyncio.open_connection(host=ip_addr, port=port, family=socket.AF_INET),
-        timeout=CONNECT_TIMEOUT,
+        timeout=12.0 if os.environ.get('ANTYX_DEKTES') == '1' else CONNECT_TIMEOUT,
     )
 
 

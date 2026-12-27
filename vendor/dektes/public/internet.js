@@ -10,7 +10,7 @@ function normalizedIP(s){
 const familyOf=ip=>ip?(ip.includes(':')?6:4):0
 async function internetJSON(url,retry=true){
   try{
-    const r=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(retry?10000:7500)})
+    const r=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(retry?35000:25000)})
     if(!r.ok)return {failure:'HTTP '+r.status}
     const data=await r.json()
     const ip=normalizedIP(data.ip)
@@ -55,7 +55,8 @@ function describeRoute(put,observations,expected){
   const risk=d.risk
   const type=risk?[[risk.is_datacenter,'Centre de données'],[risk.is_vpn,'VPN'],[risk.is_proxy,'Proxy'],[risk.is_tor,'Tor'],[risk.is_mobile,'Mobile']].filter(x=>x[0]===true).map(x=>x[1]).join(', '):clean(d.company?.type)
   const classified=typeof risk?.is_datacenter==='boolean'
-  put(14,(type?'Classification estimée · '+type:classified?'Centre de données non signalé · autre type inconnu':'Pas de classification')+suffix,type||classified?'info':'unknown')
+  const unavailable=query.ip?'Pas de classification':'IPQuery · '+(query.failure||'aucune donnée')+' / ipapi.is · type non fourni'
+  put(14,(type?'Classification estimée · '+type:classified?'Centre de données non signalé · autre type inconnu':unavailable)+suffix,type||classified?'info':'unknown')
   try{
     if(!zone)throw Error()
     const ipZone=new Intl.DateTimeFormat('fr',{timeZone:zone}).resolvedOptions().timeZone
@@ -76,7 +77,7 @@ function dnsSample(){
   const host=key+'.test.dnscheck.tools'
   return new Promise(resolve=>{
     const ips=new Set(),counts={A:0,AAAA:0}
-    let ws,timer,settled=false
+    let ws,timer,settled=false,sampleComplete=false
     const abort=new AbortController()
     function finish(){
       if(settled)return
@@ -86,11 +87,18 @@ function dnsSample(){
       ws?.close()
       resolve({ips:[...ips].sort(),counts})
     }
-    timer=setTimeout(finish,6700)
+    // Allow for a slow TLS handshake before starting the observation window.
+    timer=setTimeout(finish,35000)
     try{
       ws=new WebSocket('wss://ws.dnscheck.tools/watch/'+key)
-      ws.onopen=()=>fetch('https://'+host+'/',{mode:'cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',redirect:'error',signal:abort.signal}).catch(()=>{})
+      ws.onopen=()=>{
+        if(settled)return
+        clearTimeout(timer)
+        timer=setTimeout(finish,22000)
+        fetch('https://'+host+'/',{mode:'cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',redirect:'error',signal:abort.signal}).catch(()=>{})
+      }
       ws.onmessage=e=>{
+        if(settled)return
         try{
           const q=JSON.parse(e.data)
           if(q.qname.toLowerCase().replace(/\.$/,'')!==host||!Object.hasOwn(counts,q.qtype))return
@@ -98,6 +106,11 @@ function dnsSample(){
           if(!ip)return
           ips.add(ip)
           counts[q.qtype]++
+          if(counts.A&&counts.AAAA&&!sampleComplete){
+            sampleComplete=true
+            clearTimeout(timer)
+            timer=setTimeout(finish,2500)
+          }
         }catch{}
       }
       ws.onerror=ws.onclose=finish
@@ -125,7 +138,7 @@ async function stunSample(){
   try{
     peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]})
     const result=new Promise(resolve=>{
-      timer=setTimeout(()=>resolve(null),6900)
+      timer=setTimeout(()=>resolve(null),20000)
       peer.onicecandidate=({candidate:c})=>{
         if(!c)resolve(null)
         else if(c.type==='srflx'&&c.protocol==='udp'&&normalizedIP(c.address))resolve(normalizedIP(c.address))

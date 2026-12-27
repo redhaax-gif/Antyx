@@ -607,9 +607,10 @@ def measure_dektes(target, tmp, gateway, endpoint, pending):
                  '--ro-bind', str(bundle / 'hosts'), '/etc/hosts',
                  '--ro-bind', str(bundle.parent / 'bridge.py'), '/run/antyx/bridge.py',
                  '--setenv', 'ANTYX_DEKTES', '1'])
+    live = gateway is not None and os.environ.get('ANTYX_MEASURE') == 'network'
     if gateway:
         args.extend(['--ro-bind', str(endpoint), '/run/antyx/connect'])
-        if os.environ.get('ANTYX_MEASURE') == 'network':
+        if live:
             args.extend(['--setenv', 'ANTYX_MEASURE', 'network'])
     args.extend(['--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'])
     if not gateway:
@@ -619,7 +620,7 @@ def measure_dektes(target, tmp, gateway, endpoint, pending):
     try:
         if not _write_stdout_line('READY'):
             return 69
-        deadline = time.monotonic() + 65
+        deadline = time.monotonic() + (170 if live else 65)
         data = bytearray()
         while not stopping and time.monotonic() < deadline:
             if gateway:
@@ -667,6 +668,8 @@ def run(raw_arg, on_display=None):
         return 69
     allow = os.environ.get('ANTYX_ALLOW', '')
     gateway_env = {'ANTYX_ALLOW': allow}
+    if dektes and allow and os.environ.get('ANTYX_MEASURE') == 'network':
+        gateway_env['ANTYX_DEKTES'] = '1'
     if 'ANTYX_SOCKS5' in os.environ:
         if not allow or not os.environ['ANTYX_SOCKS5']:
             return 69

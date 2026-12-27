@@ -205,7 +205,7 @@ async function scan(){
   }
   $('proof').hidden=true
   $('lab').hidden=true
-  $('status').textContent='Analyse en cours…'
+  $('status').textContent=live?'Mesures Internet en cours… Jusqu’à 65 secondes sur une connexion lente.':'Analyse en cours…'
   $('ice').disabled=$('persist').disabled=true
   for(const id of ['run','reset','import','ip','partition','full','live','dnsLive','stunLive','dnsRef'])$(id).disabled=true
   try{
@@ -221,7 +221,7 @@ async function scan(){
     const record=(id,value,state)=>{remote[id]={value,state}}
     if(live)tasks.push(scanInternet(record,normalizedIP(expected),stun))
     if(dns)tasks.push(scanDNS(record,normalizedIP(resolver)))
-    await Promise.race([Promise.allSettled(tasks),new Promise(resolve=>{timer=setTimeout(resolve,live?20000:9000)})])
+    await Promise.race([Promise.allSettled(tasks),new Promise(resolve=>{timer=setTimeout(resolve,live?65000:9000)})])
     clearTimeout(timer)
     if(live){
       for(const id of [1,2,3,12,13,14,54,55,124,...(dns?[4,5,6]:[]),...(stun?[10,11]:[])]){
