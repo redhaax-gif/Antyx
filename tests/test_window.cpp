@@ -599,7 +599,21 @@ int main(int argc, char **argv)
         auto *status = fenetre.findChild<QLabel *>("appStatus");
         auto *stop = fenetre.findChild<QPushButton *>("appStop");
         VERIFIER(button && status && stop, "Commandes Dektès manquantes");
-        button->click();
+        bool confirmed=false;
+        auto runLocal=[&] {
+            confirmed=false;
+            QTimer::singleShot(0, [&] {
+                auto *ask=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (ask && ask->button(QMessageBox::No)) {
+                    confirmed=ask->button(QMessageBox::No)->text()=="Local uniquement"
+                        && ask->defaultButton()==ask->button(QMessageBox::Cancel);
+                    ask->button(QMessageBox::No)->click();
+                }
+            });
+            button->click();
+        };
+        runLocal();
+        VERIFIER(confirmed, "Confirmation locale absente");
         VERIFIER(!button->isEnabled(), "Double lancement Dektès possible");
         QElapsedTimer elapsed;
         elapsed.start();
@@ -617,7 +631,8 @@ int main(int argc, char **argv)
         auto *detail = report->findChild<QPlainTextEdit *>("privacyDetail");
         VERIFIER(grid && detail && grid->topLevelItemCount()==0, "Mesures après annulation");
         report->close();
-        button->click();
+        runLocal();
+        VERIFIER(confirmed, "Confirmation locale absente");
         elapsed.restart();
         while (elapsed.elapsed()<70000 && !button->isEnabled()) {
             QApplication::processEvents();
@@ -630,6 +645,19 @@ int main(int argc, char **argv)
             VERIFIER(!item->text(0).isEmpty() && !item->text(1).isEmpty() && !item->text(2).isEmpty()
                      && !item->text(3).isEmpty() && detail->toPlainText().contains(item->text(0)), "Détail manquant" << i);
         }
+        auto *differences=report->findChild<QComboBox *>();
+        VERIFIER(differences && differences->findData("values")>=0,"Filtre des valeurs absent");
+        differences->setCurrentIndex(differences->findData("values"));
+        int changed=0;
+        for (int i=0;i<127;++i) {
+            auto *item=grid->topLevelItem(i);
+            if (!item->isHidden()) {
+                ++changed;
+                VERIFIER(item->text(3).contains(" → "),"Valeur avant/après absente");
+            }
+        }
+        VERIFIER(changed>0,"Aucune différence entre les profils Firefox");
+        differences->setCurrentIndex(0);
         auto *query=report->findChild<QLineEdit *>();
         VERIFIER(query, "Recherche Dektès absente");
         query->setText("WebRTC");

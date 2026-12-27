@@ -10,7 +10,7 @@ class DektesDialog final : public QDialog {
     QPushButton *closeBtn = new QPushButton(this);
     QProgressBar *progress = new QProgressBar(this);
     QList<QJsonArray> rows;
-    QString protocol;
+    QString protocol, failure;
     bool invalid = false;
     const QMap<QString, QString> labels{
         {"visible","Exposé"},{"blocked","Refusé"},{"absent","Absent"},{"info","Constat"},
@@ -24,7 +24,8 @@ class DektesDialog final : public QDialog {
             const auto code=item->data(0,Qt::UserRole).toString();
             const auto desc=item->data(0,Qt::UserRole+1).toString();
             const auto mode=filter->currentData().toString();
-            const bool show=(mode.isEmpty() || code==mode || (mode=="diff" && item->data(0,Qt::UserRole+2).toBool()))
+            const bool show=(mode.isEmpty() || code==mode || (mode=="values" && item->data(0,Qt::UserRole+3).toBool())
+                             || (mode=="diff" && item->data(0,Qt::UserRole+2).toBool()))
                 && desc.contains(search->text().trimmed(), Qt::CaseInsensitive);
             item->setHidden(!show);
             if (show) { if (!first) first=item; ++count; }
@@ -62,6 +63,7 @@ public:
         bar->addWidget(search,1);
         filter->addItem("Tous les résultats","");
         filter->addItem("États différents","diff");
+        filter->addItem("Valeurs différentes","values");
         for (const auto &key : {"visible","blocked","unknown","lab","skip","absent","info"})
             filter->addItem(labels.value(key),key);
         bar->addWidget(filter);
@@ -71,8 +73,8 @@ public:
         grid->setRootIsDecorated(false);
         grid->setUniformRowHeights(true);
         grid->setColumnWidth(0,255);
-        grid->setColumnWidth(1,108);
-        grid->setColumnWidth(2,108);
+        grid->setColumnWidth(1,148);
+        grid->setColumnWidth(2,188);
         grid->setSelectionMode(QAbstractItemView::SingleSelection);
         grid->setStyleSheet("QTreeWidget::item{height:27px;padding:0 4px;}");
         layout->addWidget(grid,1);
@@ -100,12 +102,15 @@ public:
         });
     }
 
-    void begin(bool live, bool direct) {
+    void begin(bool live, const QString &route) {
         rows.clear(); protocol.clear(); invalid=false;
         grid->clear(); search->clear(); filter->setCurrentIndex(0);
         search->setEnabled(false); filter->setEnabled(false);
         summary->setText("Dektès   ·   Analyse en cours");
-        subtitle->setText(direct ? "Réseau direct · Deux passages par profil, sans filtre Antyx." : live ? "Deux passages sur la même route filtrée. Sur une connexion lente, comptez jusqu’à 65 secondes par passage." : "Analyse locale. Pour les mesures Internet, choisissez un profil filtré puis « Tester le réseau ».");
+        grid->setHeaderLabels({"Contrôle",live ? "Avant · Direct" : "Standard local",
+                               live ? "Après · " + route : QString("Durci local"),"Valeurs avant → après"});
+        failure.clear();
+        subtitle->setText(live ? "Préparation de la comparaison…" : "Analyse locale sans accès Internet.");
         detail->setPlainText("Les 127 contrôles apparaîtront à la fin de la comparaison.");
         closeBtn->setText("Annuler");
         progress->show();
@@ -113,7 +118,16 @@ public:
     }
 
     void ingest(const QByteArray &line) {
-        if (line.startsWith("DONE ")) {
+        if (line=="STAGE gateway") {
+            subtitle->setText("Vérification de la sortie sélectionnée…");
+            failure="Sortie indisponible. Vérifiez les relais SOCKS5 et les règles réseau. Le test direct n’a pas démarré.";
+        } else if (line=="STAGE before") {
+            subtitle->setText("1 / 2   ·   Firefox standard en direct");
+            failure="Référence directe interrompue. Le second test n’a pas démarré.";
+        } else if (line=="STAGE after") {
+            subtitle->setText("2 / 2   ·   " + grid->headerItem()->text(2));
+            failure="Second test interrompu. Aucune nouvelle tentative en direct.";
+        } else if (line.startsWith("DONE ")) {
             if (!protocol.isEmpty() || rows.size()!=127 || (line!="DONE HTTP" && line!="DONE HTTPS")) invalid=true;
             else protocol=QString::fromLatin1(line.mid(5));
         } else if (line.startsWith("ROW ")) {
@@ -145,17 +159,19 @@ public:
                 exposed+=code=="visible"; refused+=code=="blocked"; uncertain+=code=="unknown";
                 lab+=code=="lab"; skipped+=code=="skip"; changes+=old!=code;
                 auto left=a[1].toString().simplified(), right=b[1].toString().simplified();
-                auto *item=new QTreeWidgetItem(grid,{fields[3],labels.value(old),labels.value(code),right});
+                auto *item=new QTreeWidgetItem(grid,{fields[3],labels.value(old),labels.value(code),
+                    left==right ? right : left + " → " + right});
                 QString explanation=fields[4];
                 if (code=="lab") explanation="Témoin local uniquement. Ce contrôle ne mesure pas votre connexion Internet. "+explanation;
                 else if (code=="unknown") explanation="Résultat incertain. Impossible de conclure à une protection. "+explanation;
                 else if (code=="absent") explanation="Le profil durci ne fournit pas ce signal. "+explanation;
                 else if (code=="visible") explanation="Une page peut lire cette information. "+explanation;
-                const auto description=QStringLiteral("%1   ·   %2   /   %3\nStandard (%4) — %5\nDurci (%6) — %7\n%8")
-                    .arg(QString::number(i),group,fields[3],labels.value(old),left,labels.value(code),right,explanation);
+                const auto description=QStringLiteral("%1   ·   %2   /   %3\n%9 (%4) — %5\n%10 (%6) — %7\n%8")
+                    .arg(QString::number(i),group,fields[3],labels.value(old),left,labels.value(code),right,explanation,grid->headerItem()->text(1),grid->headerItem()->text(2));
                 item->setData(0,Qt::UserRole,code);
                 item->setData(0,Qt::UserRole+1,description);
                 item->setData(0,Qt::UserRole+2,old!=code);
+                item->setData(0,Qt::UserRole+3,left!=right);
                 if (code=="visible") item->setForeground(2,QColor("#efb16b"));
                 if (code=="blocked") item->setForeground(2,QColor("#85d5c2"));
                 if (old!=code) {auto f=item->font(2);f.setBold(true);item->setFont(2,f);}
@@ -166,7 +182,7 @@ public:
             grid->clear();
             summary->setText("Analyse interrompue");
             subtitle->setText("Aucun bilan complet reçu.");
-            detail->setPlainText("Vérifiez Firefox, Node.js et la route réseau choisie dans Antyx.");
+            detail->setPlainText(failure.isEmpty() ? QString("Vérifiez Firefox, Node.js et la route réseau choisie dans Antyx.") : failure);
             return false;
         }
         summary->setText(QStringLiteral("Dektès   ·   %1 / 127 interprétables     %2 exposés     %3 refusés")

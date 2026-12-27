@@ -335,6 +335,19 @@ int main(int argc, char **argv)
                 EXIGER(appDlg->importProxyList(validList));
                 QApplication::processEvents();
                 EXIGER(appDlg->importedRelayCount() == 3);
+                if (qEnvironmentVariableIntValue("ANTYX_TEST_DEKTES")==1) {
+                    bool confirmed=false;
+                    QTimer::singleShot(0, appDlg, [&] {
+                        auto *ask=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                        if (ask && ask->button(QMessageBox::Cancel)) {
+                            confirmed=ask->text().contains("Strict SOCKS5")
+                                && ask->informativeText().contains("sans filtre ni proxy");
+                            ask->button(QMessageBox::Cancel)->click();
+                        }
+                    });
+                    appDlg->startDektes();
+                    EXIGER(confirmed && appDlg->importedRelayCount()==3 && allowList->count()==1);
+                }
                 auto *pin = dialogue->findChild<QCheckBox *>("appPinRelay");
                 EXIGER(pin && pin->isVisible() && !pin->isChecked());
                 pin->click();
@@ -383,13 +396,25 @@ int main(int argc, char **argv)
                 EXIGER(!appDlg->importProxyList(dupList));
                 EXIGER(etat() == "error" && appDlg->importedRelayCount() == 0 && !proxyInfo->isVisible());
 
-                // Rejet > 16 entrées.
+                const QString external = qEnvironmentVariable("ANTYX_TEST_IMPORT_FILE");
+                if (!external.isEmpty()) {
+                    QStringList endpoints;
+                    QString error;
+                    EXIGER(antyx::loadProxyListFile(external, endpoints, error));
+                    qInfo() << "Relais validés hors ligne" << endpoints.size();
+                }
+                // Validate large lists without connecting to any of the endpoints.
                 const QString bigList = relDir.filePath("too_many.txt");
-                {
+                for (int size : {17,50,64,65}) {
                     QFile rf(bigList);
                     EXIGER(rf.open(QIODevice::WriteOnly));
-                    for (int k = 1; k <= 17; ++k)
+                    for (int k = 1; k <= size; ++k)
                         rf.write(QByteArray("127.0.0.1:") + QByteArray::number(2000 + k) + "\n");
+                    rf.close();
+                    if (size <= 64) {
+                        EXIGER(appDlg->importProxyList(bigList));
+                        EXIGER(appDlg->importedRelayCount() == size);
+                    }
                 }
                 EXIGER(!appDlg->importProxyList(bigList));
                 EXIGER(appDlg->importedRelayCount() == 0);

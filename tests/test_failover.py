@@ -171,7 +171,7 @@ class FailoverParseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gw.parse_socks5('127.0.0.1:1080,127.0.0.1:1081')
 
-        # parse_socks5_list accepts 0 (empty) or 1..16 unique valid entries
+        # parse_socks5_list accepts 0 (empty) or 1..64 unique valid entries
         self.assertEqual(self.gw.parse_socks5_list(''), ())
         self.assertEqual(
             self.gw.parse_socks5_list('127.0.0.1:1080,127.0.0.1:1081'),
@@ -180,7 +180,10 @@ class FailoverParseTests(unittest.TestCase):
         sixteen = ','.join(f'127.0.0.1:{2000 + i}' for i in range(16))
         self.assertEqual(len(self.gw.parse_socks5_list(sixteen)), 16)
 
-        seventeen = ','.join(f'127.0.0.1:{2000 + i}' for i in range(17))
+        for size in (17,50,64):
+            entries = ','.join(f'127.0.0.1:{2000 + i}' for i in range(size))
+            self.assertEqual(len(self.gw.parse_socks5_list(entries)), size)
+        too_many = ','.join(f'127.0.0.1:{2000 + i}' for i in range(65))
         for bad in (
             '127.0.0.1:1080, 127.0.0.1:1081',
             '127.0.0.1:1080,127.0.0.1:1080',
@@ -188,7 +191,7 @@ class FailoverParseTests(unittest.TestCase):
             ',127.0.0.1:1080',
             '127.0.0.1:1080,192.168.1.1:1080',
             '127.0.0.1:1080,localhost:1081',
-            seventeen,
+            too_many,
         ):
             with self.assertRaises(ValueError, msg=bad):
                 self.gw.parse_socks5_list(bad)

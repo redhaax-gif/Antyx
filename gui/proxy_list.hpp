@@ -12,7 +12,7 @@
 
 namespace antyx {
 
-constexpr int kMaxProxyRelays = 16;
+constexpr int kMaxProxyRelays = 64;
 constexpr qint64 kMaxProxyFileBytes = 8 * 1024;
 
 inline bool isAllowedSocks5Ipv4(quint32 ip) {
@@ -98,21 +98,23 @@ inline bool loadProxyListFile(const QString& filePath, QStringList& outEndpoints
     QSet<QString> seen;
     QStringList parsed;
 
+    int lineNumber = 0;
     for (QString line : lines) {
+        ++lineNumber;
         if (line.endsWith(QLatin1Char('\r'))) line.chop(1);
         line = line.trimmed();
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
         QString canon;
         if (!parseSingleSocks5Endpoint(line, canon)) {
-            errorOut = QStringLiteral("Liste rejetée : chaque ligne doit être IPv4:port valide sans identifiants.");
+            errorOut = QStringLiteral("Ligne %1 refusée. Utilisez une IPv4 publique ou de boucle locale et un port, sans identifiants.").arg(lineNumber);
             return false;
         }
         if (seen.contains(canon)) {
-            errorOut = QStringLiteral("Liste rejetée : doublon détecté.");
+            errorOut = QStringLiteral("Doublon à la ligne %1.").arg(lineNumber);
             return false;
         }
         if (parsed.size() >= kMaxProxyRelays) {
-            errorOut = QStringLiteral("Liste rejetée : maximum 16 relais autorisés.");
+            errorOut = QStringLiteral("Liste rejetée : maximum 64 relais autorisés.");
             return false;
         }
         seen.insert(canon);

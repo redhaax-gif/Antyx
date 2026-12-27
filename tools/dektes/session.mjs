@@ -42,7 +42,7 @@ async function measure(profile, live){
   })
   const child=spawn('/usr/lib/firefox/firefox',['-headless','-no-remote','-profile',profile,url],{stdio:'ignore'})
   child.once('exit',()=>complete(null))
-  // Two consecutive 65 s scans per profile. Both profiles run concurrently.
+  // Two consecutive 65 s scans per profile. Each sandbox owns its own deadline.
   const deadline=setTimeout(()=>complete(null),live ? 155000 : 50000)
   try{
     const rows=await pending
@@ -55,5 +55,11 @@ async function measure(profile, live){
   }
 }
 const live=process.argv[2]==='network'
-const [before,after]=await Promise.all([measure(referenceDir,live),measure('/tmp/home/profile',live)])
-console.log(JSON.stringify({secure,live,before,after}))
+const phase=process.env.ANTYX_PHASE
+if(phase==='before'||phase==='after'){
+  const profile=phase==='before'?referenceDir:'/tmp/home/profile'
+  console.log(JSON.stringify({secure,live,[phase]:await measure(profile,live)}))
+}else if(phase==='both'){
+  const [before,after]=await Promise.all([measure(referenceDir,live),measure('/tmp/home/profile',live)])
+  console.log(JSON.stringify({secure,live,before,after}))
+}else throw Error('Phase inconnue')

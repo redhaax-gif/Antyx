@@ -18,7 +18,7 @@ import threading
 import time
 
 MAX_ALLOW_DOMAINS = 16
-MAX_SOCKS5_RELAYS = 16
+MAX_SOCKS5_RELAYS = 64
 MAX_CONCURRENT_CONNS = 32
 MAX_REQUEST_LINE = 1024
 MAX_HEADER_LINES = 32
@@ -134,7 +134,7 @@ def parse_socks5(raw: str):
 
 
 def parse_socks5_list(raw: str) -> tuple:
-    """Parse optional ANTYX_SOCKS5 containing 1..16 unique IPv4:port endpoints separated by ','.
+    """Parse optional ANTYX_SOCKS5 containing 1..64 unique IPv4:port endpoints separated by ','.
     Returns () when empty. Rejects entire list if any entry is invalid, spaced, or duplicated.
     """
     if not isinstance(raw, str):

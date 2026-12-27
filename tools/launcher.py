@@ -622,7 +622,7 @@ def network_limit(control, allowed):
     return None
 
 
-def measure_dektes(target, tmp, gateway, endpoint, pending, direct=False):
+def _scan_profile(target, tmp, gateway, endpoint, pending, direct, phase):
     allowed = set(os.environ.get('ANTYX_ALLOW', '').lower().split(','))
     bundle = Path(__file__).with_name('dektes')
     args = command(target, None, None, direct=direct)[:-2]
@@ -630,61 +630,91 @@ def measure_dektes(target, tmp, gateway, endpoint, pending, direct=False):
                  '--ro-bind', str(bundle / 'hosts'), '/etc/hosts',
                  '--ro-bind', str(bundle.parent / 'bridge.py'), '/run/antyx/bridge.py',
                  '--setenv', 'ANTYX_DEKTES', '1'])
-    live = (direct or gateway is not None) and os.environ.get('ANTYX_MEASURE') == 'network'
-    if gateway:
+    args.extend(['--setenv', 'ANTYX_PHASE', phase])
+    live = (direct or endpoint is not None) and os.environ.get('ANTYX_MEASURE') == 'network'
+    if endpoint is not None:
         args.extend(['--ro-bind', str(endpoint), '/run/antyx/connect'])
     if live:
         args.extend(['--setenv', 'ANTYX_MEASURE', 'network'])
     args.extend(['--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'])
-    if not gateway:
+    if endpoint is None:
         args.append('--direct' if direct else '--offline')
     child = sp.Popen(args, env={}, cwd=tmp, stdin=sp.DEVNULL, stdout=sp.PIPE,
                      stderr=sp.DEVNULL, close_fds=True, preexec_fn=direct_guard if direct else child_guard)
     try:
-        if not _write_stdout_line('READY'):
-            return 69
         deadline = time.monotonic() + (170 if live else 65)
         data = bytearray()
         while not stopping and time.monotonic() < deadline:
             if gateway:
                 ok, pending, eof = _drain_gateway(gateway, pending)
                 if not ok or eof or gateway.poll() is not None:
-                    return 69
+                    return None
             if not select.select([child.stdout], [], [], .08)[0]:
                 continue
             chunk = os.read(child.stdout.fileno(), 16384)
             if chunk:
                 data.extend(chunk)
                 if len(data) > 560000:
-                    return 69
+                    return None
                 continue
             if child.wait(timeout=2) != 0:
-                return 69
+                return None
             report = json.loads(data)
             if not isinstance(report, dict):
-                return 69
-            for key in ('before', 'after'):
+                return None
+            if report.get('live') is not live or type(report.get('secure')) is not bool:
+                return None
+            for key in (('before', 'after') if phase == 'both' else (phase,)):
                 rows = report.get(key)
                 if not isinstance(rows, list) or len(rows) != 127:
-                    return 69
+                    return None
                 for index, row in enumerate(rows):
                     if (not isinstance(row, list) or len(row) != 2 or
                             row[0] not in ('visible','info','absent','blocked','skip','unknown','lab') or
                             not isinstance(row[1], str) or len(row[1]) > 512):
-                        return 69
+                        return None
                     if not direct and report.get('live') and row[0] == 'unknown':
                         row[1] = network_limit(index + 1, allowed) or row[1]
-            for i, pair in enumerate(zip(report['before'], report['after'])):
-                if not _write_stdout_line('ROW ' + json.dumps([i, *pair])):
-                    return 69
-            return 0 if _write_stdout_line('DONE ' + ('HTTPS' if report.get('secure') else 'HTTP')) else 69
-        return 0 if stopping else 69
+            return report, pending
+        return None
     finally:
         stop(child)
 
 
-def run(raw_arg, on_display=None, *, direct=False):
+def measure_dektes(target, tmp, gateway, endpoint, pending, direct=False, compare=False):
+    if not _write_stdout_line('READY'):
+        return 69
+    if compare:
+        # The gateway is checked first, but its socket is never mounted in the baseline.
+        if not _write_stdout_line('STAGE before'):
+            return 69
+        first = _scan_profile(target, tmp, gateway, None, pending, True, 'before')
+        if not first or stopping:
+            return 69
+        baseline, pending = first
+        if not _write_stdout_line('STAGE after'):
+            return 69
+    if stopping:
+        return 69
+    final = _scan_profile(target, tmp, gateway, endpoint, pending, direct,
+                          'after' if compare else 'both')
+    if not final or stopping:
+        return 69
+    report, _ = final
+    if compare:
+        if baseline['secure'] != report['secure']:
+            return 69
+        report['before'] = baseline['before']
+    for i, pair in enumerate(zip(report['before'], report['after'])):
+        if not _write_stdout_line('ROW ' + json.dumps([i, *pair])):
+            return 69
+    return 0 if _write_stdout_line('DONE ' + ('HTTPS' if report['secure'] else 'HTTP')) else 69
+
+
+def run(raw_arg, on_display=None, *, direct=False, compare=False):
     dektes = os.environ.get('ANTYX_DEKTES') == '1'
+    if compare and (not dektes or os.environ.get('ANTYX_MEASURE') != 'network'):
+        return 69
     if dektes and raw_arg != '/usr/lib/firefox/firefox':
         return 69
     allow = os.environ.get('ANTYX_ALLOW', '')
@@ -731,6 +761,8 @@ def run(raw_arg, on_display=None, *, direct=False):
             server = client = gateway = fit = None
             try:
                 if allow:
+                    if compare and not _write_stdout_line('STAGE gateway'):
+                        return 69
                     if stat.S_ISFIFO(os.fstat(1).st_mode):
                         os.set_blocking(1, False)
                     endpoint = Path(tmp) / 'connect'
@@ -740,7 +772,7 @@ def run(raw_arg, on_display=None, *, direct=False):
                         stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0,
                         close_fds=True, preexec_fn=child_guard)
                     # Allow bounded sequential probes without making cancellation wait for a dead relay.
-                    count = min(16, 1 + gateway_env.get('ANTYX_SOCKS5', '').count(','))
+                    count = min(64, 1 + gateway_env.get('ANTYX_SOCKS5', '').count(','))
                     until = time.monotonic() + (4 if count == 1 else 5 + 3 * count)
                     while not select.select([gateway.stdout], [], [], 0.1)[0]:
                         if stopping or gateway.poll() is not None or time.monotonic() >= until:
@@ -752,7 +784,7 @@ def run(raw_arg, on_display=None, *, direct=False):
                     pending = b''
                 if dektes:
                     return measure_dektes(target, tmp, gateway, endpoint if gateway else None,
-                                          pending if gateway else b'', direct=direct)
+                                          pending if gateway else b'', direct=direct, compare=compare)
                 title = target.label + (' — réseau direct' if direct else ' — isolé (filtré)' if allow else ' — isolé')
                 server = sp.Popen(['/usr/bin/Xephyr', '-displayfd', '1', '-auth', str(cookie),
                                    '-screen', size, '-resizeable', '-nolisten', 'tcp', '-noreset',
@@ -854,6 +886,8 @@ if __name__ == '__main__':
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     try:
+        if len(sys.argv) == 3 and sys.argv[1] in ('--compare', '--compare-direct'):
+            sys.exit(run(sys.argv[2], direct=sys.argv[1] == '--compare-direct', compare=True))
         if len(sys.argv) == 3 and sys.argv[1] == '--direct':
             sys.exit(run(sys.argv[2], direct=True))
         sys.exit(run(sys.argv[1]) if len(sys.argv) == 2 else 64)

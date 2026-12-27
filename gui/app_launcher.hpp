@@ -246,7 +246,7 @@ public:
         routeRow->addWidget(proxy_, 1);
         proxyImportBtn_ = new QPushButton(QStringLiteral("Importer une liste…"), allowBox_);
         proxyImportBtn_->setObjectName(QStringLiteral("appProxyImport"));
-        proxyImportBtn_->setToolTip(QStringLiteral("Importer un fichier texte local (max 8 Kio, 1 à 16 IPv4:port)."));
+        proxyImportBtn_->setToolTip(QStringLiteral("Importer un fichier texte local (max 8 Kio, 1 à 64 IPv4:port)."));
         routeRow->addWidget(proxyImportBtn_);
         proxyClearBtn_ = new QPushButton(QStringLiteral("Effacer"), allowBox_);
         proxyClearBtn_->setObjectName(QStringLiteral("appProxyClear"));
@@ -483,29 +483,41 @@ public:
         return netModeCombo_ && netModeCombo_->currentData() == QStringLiteral("direct");
     }
 
+    static QStringList diagnosticDomains() {
+        return {"api.ipify.org","api6.ipify.org","api64.ipify.org","api.ipquery.io","api.ipapi.is"};
+    }
+
+    QString diagnosticRoute() const {
+        if (directProfile()) return "Direct durci";
+        if (!filteredProfile()) return "Hors ligne";
+        if (route_->currentData()=="socks5") return strictProfile() ? "Strict SOCKS5" : "SOCKS5";
+        return "Filtré";
+    }
+
     void startDektes() {
         if (active_) return;
-        const bool direct = directProfile();
-        preselectApp(QString::fromLatin1(kFirefoxAppKey));
-        if (direct && isFirefoxSelected()) netModeCombo_->setCurrentIndex(netModeCombo_->findData("direct"));
-        if (!isFirefoxSelected() || !QFileInfo(QStringLiteral("/usr/bin/node")).isExecutable()) {
+        QString ff;
+        if (!detectFirefoxElf(ff) || !QFileInfo(QStringLiteral("/usr/bin/node")).isExecutable()) {
             setStatus("error", QStringLiteral("Dektès nécessite Firefox natif et Node.js 22 dans /usr/bin."));
             return;
         }
-        bool live = directProfile();
-        if (filteredProfile()) {
-            QMessageBox ask(QMessageBox::Question, "Dektès", "Tester le réseau des deux profils Firefox ?",
-                            QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, this);
-            ask.setInformativeText("Les deux profils utiliseront la même route filtrée, deux fois. Les services autorisés (ipify, IPQuery, ipapi.is, dnscheck.tools et Cloudflare STUN) peuvent voir votre IP de sortie ou vos résolveurs. Aucune permission supplémentaire ne sera accordée.");
-            ask.button(QMessageBox::No)->setText("Local uniquement");
-            ask.button(QMessageBox::Yes)->setText("Tester le réseau");
-            ask.button(QMessageBox::Cancel)->setText("Annuler");
-            ask.setDefaultButton(QMessageBox::No);
-            const int answer=ask.exec();
-            if (answer!=QMessageBox::Yes && answer!=QMessageBox::No) return;
-            live=answer==QMessageBox::Yes;
-        }
-        startApp(true,live);
+        // Switching the application selector would discard its session authorizations.
+        QMessageBox ask(QMessageBox::Question, "Dektès", "Comparer Firefox en direct puis avec le profil « " + diagnosticRoute() + " » ?",
+                        QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, this);
+        QString info = "1. La référence utilise le réseau du PC sans filtre ni proxy Antyx, même en mode strict ou hors ligne. ipify, IPQuery, ipapi.is, dnscheck.tools et Cloudflare STUN peuvent voir vos IP et résolveurs (DNS, WebRTC).\n\n"
+                       "2. Une nouvelle session Firefox durcie utilise le profil choisi, sans secours en direct.";
+        if (filteredProfile() && !allowList_->count())
+            info += "\nListe de domaines vide. Comparer autorise uniquement pour ce second test en HTTPS via la sortie choisie ces domaines " + diagnosticDomains().join(", ") + ".";
+        else if (filteredProfile())
+            info += "\nSeuls vos domaines autorisés seront accessibles au second test.";
+        ask.setInformativeText(info + "\n\nLocal uniquement compare les deux profils sans Internet ni connexion aux relais.");
+        ask.button(QMessageBox::No)->setText("Local uniquement");
+        ask.button(QMessageBox::Yes)->setText("Comparer");
+        ask.button(QMessageBox::Cancel)->setText("Annuler");
+        ask.setDefaultButton(QMessageBox::Cancel);
+        const int answer=ask.exec();
+        if (answer==QMessageBox::Yes || answer==QMessageBox::No)
+            startApp(true,answer==QMessageBox::Yes);
     }
 
     static bool detectFirefoxElf(QString& canonicalOut) {
@@ -761,7 +773,7 @@ protected:
 
 private:
     static constexpr int kStartTimeoutMs = 20000;
-    static constexpr int kStartTimeoutRelayListMs = 70000;
+    static constexpr int kStartTimeoutRelayListMs = 215000;
     static constexpr int kStopGraceMs = 4000;
     static constexpr int kMaxStdoutBuf = 16384;
 
@@ -1315,12 +1327,12 @@ private:
         updateControls();
         return;
 #else
-        if (appChoice_->count() <= 0 || appChoice_->currentIndex() < 0) {
+        if (!dektes && (appChoice_->count() <= 0 || appChoice_->currentIndex() < 0)) {
             setStatus("error", QStringLiteral("Choisissez d'abord une application via Parcourir…"));
             updateControls();
             return;
         }
-        const QString selected = appChoice_->currentData().toString();
+        const QString selected = dektes ? QString::fromLatin1(kFirefoxElfPath) : appChoice_->currentData().toString();
         QString canon;
         if (!validateCustomElfPath(selected, canon)) {
             setStatus("error", QStringLiteral(
@@ -1333,23 +1345,23 @@ private:
             ? QString::fromLatin1(kFirefoxAppKey)
             : QString::fromLatin1(kCustomAppKey);
 
-        const bool direct = directProfile();
-        if (direct) {
+        const bool localCheck = dektes && !live;
+        const bool direct = !localCheck && directProfile();
+        if (direct && !dektes) {
             QMessageBox ask(QMessageBox::Warning, "Antyx — Réseau direct",
                 "Partager le réseau du PC pour cette session ?", QMessageBox::Yes | QMessageBox::Cancel, this);
-            ask.setInformativeText(QStringLiteral("L’application pourra joindre Internet et les services locaux, et accepter des connexions entrantes selon le pare-feu du PC. Votre IP et vos DNS peuvent être visibles. Aucun proxy, filtrage ou coupe-circuit Antyx.")
-                + (dektes ? QStringLiteral("\nDektès interrogera ipify, IPQuery, ipapi.is, dnscheck.tools et Cloudflare STUN depuis les deux profils Firefox. Une autre IP peut être visible via WebRTC.") : QString()));
+            ask.setInformativeText(QStringLiteral("L’application pourra joindre Internet et les services locaux, et accepter des connexions entrantes selon le pare-feu du PC. Votre IP et vos DNS peuvent être visibles. Aucun proxy, filtrage ou coupe-circuit Antyx."));
             ask.button(QMessageBox::Yes)->setText("Autoriser cette session");
             ask.button(QMessageBox::Cancel)->setText("Annuler");
             ask.setDefaultButton(QMessageBox::Cancel);
             if (ask.exec()!=QMessageBox::Yes || active_ || !directProfile()) return;
         }
-        const bool useProxy = route_->currentData().toString() == QStringLiteral("socks5");
-        if (strictProfile() && !useProxy) {
+        const bool useProxy = !localCheck && route_->currentData().toString() == QStringLiteral("socks5");
+        if (!localCheck && strictProfile() && !useProxy) {
             setStatus("error", QStringLiteral("Le profil strict exige une sortie SOCKS5."));
             return;
         }
-        const auto selectedRoute = selectedAuditRoute();
+        const auto selectedRoute = localCheck ? std::optional<QString>(QString()) : selectedAuditRoute();
         if (!selectedRoute || (useProxy && !filteredProfile())) {
             setStatus("error", QStringLiteral(
                 "Sortie SOCKS5 invalide. Saisissez une IPv4:port ou importez une liste. Aucun lancement direct."));
@@ -1359,9 +1371,10 @@ private:
         const bool usingRelayList = useProxy && socksEnvValue.contains(QLatin1Char(','));
         QStringList allowDomains;
         const bool isCustomProxyTarget = !isFirefoxCanonical(launchArg);
-        const bool allowMode = filteredProfile();
+        const bool allowMode = !localCheck && filteredProfile();
         if (allowMode) {
-            if (allowList_->count() < 1 || allowList_->count() > kMaxAllowedDomains) {
+            if (dektes && live && !allowList_->count()) allowDomains = diagnosticDomains();
+            else if (allowList_->count() < 1 || allowList_->count() > kMaxAllowedDomains) {
                 setStatus("error", QStringLiteral("Ajoutez entre 1 et 16 domaines publics ou utilisez le mode réseau coupé."));
                 updateControls();
                 return;
@@ -1498,7 +1511,7 @@ private:
                     if (measuring_) requestStop();
                 });
             }
-            report_->begin(live, direct);
+            report_->begin(live, diagnosticRoute());
         }
         setStatus("starting", dektes ? QStringLiteral("Préparation de Dektès…") : direct ? QStringLiteral("Démarrage en réseau direct…") : activeAllowedCount_ > 0
             ? (usingRelayList
@@ -1508,7 +1521,8 @@ private:
         updateControls();
         startTimer_->start(usingRelayList ? kStartTimeoutRelayListMs : kStartTimeoutMs);
         QStringList args{QStringLiteral("-I"), QStringLiteral("-B"), scriptPath};
-        if (direct) args << QStringLiteral("--direct");
+        if (dektes && live) args << (direct ? "--compare-direct" : "--compare");
+        else if (direct) args << QStringLiteral("--direct");
         proc_->start(python, args << launchArg);
 #endif
     }

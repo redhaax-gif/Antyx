@@ -42,7 +42,7 @@ ne figure pas nécessairement dans le journal.
   validée ; les requêtes DNS et l’adresse IP publique de l’hôte restent alors
   visibles.
 - **Sortie optionnelle SOCKS5 sans authentification (`ANTYX_SOCKS5`)** : accepte
-  de 1 à 16 adresses `IPv4:port` numériques **publiques ou loopback**, séparées par une virgule (aucun
+  de 1 à 64 adresses `IPv4:port` numériques **publiques ou loopback**, séparées par une virgule (aucun
   identifiant, aucun nom d’hôte). La résolution est obligatoirement déléguée au
   proxy SOCKS5 via `ATYP` domaine : aucun DNS local et aucun repli direct ne sont
   effectués. Un précontrôle valide la négociation SOCKS5 avant `LISTENING`, puis

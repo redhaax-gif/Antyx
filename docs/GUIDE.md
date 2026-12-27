@@ -68,11 +68,11 @@ Dans **Lancer**, choisissez **Strict**, puis **Importer une liste…**. Le champ
 127.0.0.1:1081
 ```
 
-- Fournissez 1 à 16 adresses IPv4 publiques ou de boucle locale, sans identifiant. Les lignes vides et les commentaires commençant par `#` sont ignorés. Toute erreur ou répétition rejette le fichier entier.
+- Fournissez 1 à 64 adresses IPv4 publiques ou de boucle locale, sans identifiant. Les lignes vides et les commentaires commençant par `#` sont ignorés. Toute erreur ou répétition rejette le fichier entier.
 - Ajoutez les domaines autorisés puis démarrez. Antyx sélectionne le premier relais qui accepte la négociation SOCKS5 sans authentification. Cela ne garantit pas que la destination soit joignable.
 - À la détection d’une panne, les ouvertures sont bloquées et les tunnels existants sont fermés. Antyx teste les relais suivants dans l’ordre et revient en tête de liste si nécessaire. L’application doit rouvrir ses connexions. Ne renvoyez pas une opération sensible sans en vérifier le résultat.
 - Si aucun autre relais ne répond, la session s’arrête. Le refus explicite d’une destination par un relais est respecté. Il ne déclenche aucun nouvel essai. Un changement de relais peut modifier votre IP publique.
-- **Effacer** revient à la saisie manuelle. L’import est temporaire. Le fichier d’origine reste sur votre disque. Chaque test externe reprend la route sélectionnée au moment de la confirmation.
+- **Effacer** revient à la saisie manuelle. L’import est temporaire. Le fichier d’origine reste sur votre disque. Dans la comparaison Dektès, seule la seconde session utilise cette liste.
 - **Premier relais uniquement** apparaît avec plusieurs relais. Si cette option est cochée, seul le premier relais est transmis au lanceur et au test externe. Même au démarrage, une panne interrompt la tentative sans essayer les autres.
 - **Masquer les domaines** remplace les noms dans le tableau de bord de la session. Les compteurs restent visibles. Cette option ne modifie ni le réseau ni le traitement temporaire des noms en mémoire.
 
@@ -129,15 +129,22 @@ Pour compiler également le contrôle réseau en Rust 1.74+, ajoutez
 
 ### Vérifier l’isolation et la confidentialité
 
-Sous Linux, choisissez les règles réseau puis cliquez sur **Analyser avec Dektès** dans le bandeau ou dans **Outils**. Fermez la session en cours si le bouton est grisé. Ce bouton sélectionne Firefox natif, même si vous aviez choisi un autre programme.
+Sous Linux, choisissez les règles réseau puis cliquez sur **Analyser avec Dektès** dans le bandeau ou dans **Outils**. Fermez la session en cours si le bouton est grisé. Le diagnostic lance Firefox natif sans changer le programme sélectionné ni perdre la liste de relais au démarrage.
 
 Dektès est inclus dans Antyx. Il faut Node.js 22 dans `/usr/bin/node`, Firefox natif, Python 3 et Bubblewrap. OpenSSL et `certutil` (paquet `libnss3-tools`) permettent le HTTPS local. Une version portable de `certutil` peut aussi être placée dans `dektes-tools/` à côté du binaire Antyx. À défaut, le diagnostic utilise HTTP local et signale la limite.
 
-**Lire la grille.** Les deux profils Firefox temporaires fonctionnent sans fenêtre dans la même boîte. Le profil standard et le profil durci utilisent la même route pendant le test réseau. Dektès réalise deux passages par profil. La grille affiche les deux états et la valeur observée sur le profil durci. Sélectionnez une ligne pour voir les deux observations et la méthode. Les adresses mesurées et les libellés accessibles sont visibles par défaut dans la grille. Fermez le bilan avant de partager votre écran. La recherche porte aussi sur les détails. Le filtre **États différents** compare les statuts, sans compter les simples variations de valeur.
+**Comparer** lance deux sessions Firefox temporaires successives. Antyx vérifie d’abord la sortie sélectionnée. Si aucun relais SOCKS5 ne répond, la comparaison s’arrête avant le test direct.
+
+1. **Avant · Direct** utilise le réseau du PC sans filtre ni proxy Antyx, même si vous avez choisi un profil strict ou hors ligne. Les services IP, dnscheck.tools et Cloudflare STUN peuvent observer vos adresses ou résolveurs.
+2. **Après** lance Firefox durci avec le profil sélectionné. En cas de panne du proxy, ce test ne bascule jamais sur le réseau direct. Avec un profil direct, la comparaison montre seulement l’effet du durcissement. Avec un profil hors ligne, le second test reste local.
+
+**Local uniquement** compare les profils sans contacter Internet ni les relais. Les autorisations et relais sont effacés en fin de session.
+
+**Lire la grille.** Le filtre **États différents** compare les statuts. **Valeurs différentes** repère aussi une IP qui change alors que les deux adresses restent exposées. Sélectionnez une ligne pour lire les deux observations et la méthode. Les valeurs sont visibles par défaut. Fermez le bilan avant de partager votre écran.
 
 **Interpréter les résultats.** « Exposé » indique une donnée lisible par la page. « Labo seul » indique une vérification par témoin local qui ne mesure pas votre sortie réelle. Les résultats incertains, non testés ou de laboratoire sont exclus du nombre de contrôles interprétables. L’absence de fenêtre peut influencer les résultats graphiques. Cette comparaison ne mesure ni votre profil personnel ni les accès système d’un autre logiciel.
 
-**Réseau.** Le serveur écoute sur 127.0.0.1. En réseau direct, cette boucle locale est partagée avec les autres processus du PC. Sur une connexion lente, les deux passages peuvent prendre jusqu’à 65 secondes chacun. Le mode local conserve les résultats « Labo seul ». En mode filtré, choisissez **Tester le réseau** pour interroger les services autorisés depuis les deux profils. **Local uniquement** conserve les témoins de laboratoire sans interroger ces services. Les noms possibles sont `api.ipify.org`, `api6.ipify.org`, `api64.ipify.org`, `api.ipquery.io` et `api.ipapi.is`. Aucun nom n’est ajouté automatiquement. Les sondes DNS et STUN sont lancées en mode réseau. En mode filtré, les noms aléatoires de dnscheck.tools ne sont pas autorisés par la liste exacte. La boîte ne fournit aucune sortie UDP directe pour STUN et le profil durci désactive WebRTC. Ces limitations peuvent produire des résultats incertains. Un résultat manquant ne prouve aucune protection.
+**Réseau.** Le serveur écoute sur 127.0.0.1. En direct, cette boucle locale est partagée avec les autres processus du PC. En mode filtré ou strict, la seconde session respecte votre liste de domaines. Si elle est vide, le bouton **Comparer** autorise temporairement via la sortie choisie les cinq services HTTPS indiqués dans la confirmation, soit `api.ipify.org`, `api6.ipify.org`, `api64.ipify.org`, `api.ipquery.io` et `api.ipapi.is`. Les noms aléatoires de dnscheck.tools et les sondes UDP directes restent bloqués en mode filtré. Le profil durci désactive WebRTC. Un résultat manquant ne prouve aucune protection.
 
 Les deux profils et le serveur se ferment à la fin de la mesure ou avec **Annuler**. Pour tester localement le paquet et la comparaison sur Mint, utilisez ces commandes depuis le dépôt.
 

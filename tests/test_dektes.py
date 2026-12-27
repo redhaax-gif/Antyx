@@ -23,6 +23,18 @@ def extract(directory):
 
 
 class Dektes(unittest.TestCase):
+    def test_unavailable_proxy_stops_before_direct(self):
+        import socket
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as reserved:
+            extract(Path(tmp))
+            reserved.bind(('127.0.0.1',0))
+            env=dict(ANTYX_DEKTES='1',ANTYX_MEASURE='network',PATH='/usr/bin:/bin',
+                     ANTYX_ALLOW='api.ipify.org',ANTYX_SOCKS5=f'127.0.0.1:{reserved.getsockname()[1]}')
+            result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','--compare','/usr/lib/firefox/firefox'],
+                          env=env,cwd=tmp,timeout=10,stdout=sp.PIPE)
+            self.assertEqual(result.returncode,69)
+            self.assertEqual(result.stdout.splitlines(),[b'STAGE gateway'])
+
     def test_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             extract(Path(tmp))
@@ -97,6 +109,39 @@ class Dektes(unittest.TestCase):
                             ipaddress.ip_address(value.split(' · ')[0])
                         except ValueError:
                             raise AssertionError(f'Adresse absente du contrôle {i+1}') from None
+
+    @unittest.skipUnless(os.getenv('ANTYX_TEST_DIRECT_LIVE')=='yes','requires consent to external IP, DNS and WebRTC tests')
+    def test_compare_relay_list(self):
+        import contextlib
+        import socket
+        from test_socks import EphemeralSocks5Server
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            extract(Path(tmp))
+            helper = ROOT/'build/dektes-tools/certutil'
+            if helper.is_file():
+                shutil.copy(helper,Path(tmp)/'dektes/certutil')
+            relays = []
+            for _ in range(49):
+                reserved = stack.enter_context(socket.socket())
+                reserved.bind(('127.0.0.1',0))
+                relays.append(f'127.0.0.1:{reserved.getsockname()[1]}')
+            proxy = EphemeralSocks5Server(mode='reply_refused')
+            stack.callback(proxy.stop)
+            relays.append(f'127.0.0.1:{proxy.port}')
+            env=dict(ANTYX_DEKTES='1',ANTYX_MEASURE='network',PATH='/usr/bin:/bin',
+                     ANTYX_ALLOW='api.ipify.org,api6.ipify.org,api64.ipify.org,api.ipquery.io,api.ipapi.is',
+                     ANTYX_SOCKS5=','.join(relays))
+            result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','--compare','/usr/lib/firefox/firefox'],
+                          env=env,cwd=tmp,timeout=390,stdout=sp.PIPE)
+            lines=result.stdout.splitlines()
+            self.assertEqual([x for x in lines if x.startswith(b'STAGE ')],
+                             [b'STAGE gateway',b'STAGE before',b'STAGE after'])
+            self.assertEqual(result.returncode,0)
+            rows=[json.loads(line[4:]) for line in lines if line.startswith(b'ROW ')]
+            self.assertEqual([row[0] for row in rows],list(range(127)))
+            self.assertTrue(any(rows[i][1][0]=='visible' for i in (0,1)))
+            self.assertTrue(proxy.requests)
+            self.assertTrue(all(rows[i][2][0]=='unknown' for i in (0,1)))
 
     def check_session(self,tmp,env,tls=False):
         result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','/usr/lib/firefox/firefox'],
