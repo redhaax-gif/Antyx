@@ -1,19 +1,11 @@
-// Runs only in the Firefox network namespace. The reference has no proxy.
+// Runs only in the Firefox network namespace. The bridge configures both temporary profiles.
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
+import {existsSync, readFileSync} from 'node:fs'
 import {application} from './server.mjs'
 import {makeCredentials} from './temporary.mjs'
 
-const filtered = process.argv[2] === 'filtered'
 const referenceDir = '/tmp/reference'
-mkdirSync(referenceDir, {mode:0o700})
-writeFileSync(referenceDir+'/user.js', [
-  'user_pref("network.proxy.type", 0);',
-  'user_pref("browser.aboutwelcome.enabled", false);',
-  'user_pref("datareporting.healthreport.uploadEnabled", false);',
-].join('\n'))
-
 const certutil = existsSync('/usr/bin/certutil') ? '/usr/bin/certutil' : '/run/antyx/dektes/certutil'
 const secure = existsSync(certutil) && existsSync('/usr/bin/openssl')
 async function serve(profile, adapter) {
@@ -61,6 +53,6 @@ async function measure(profile, live){
     if(child.exitCode===null)child.kill()
   }
 }
-const live=filtered&&process.argv[3]==='ip'
-const [before,after]=await Promise.all([measure(referenceDir,false),measure('/tmp/home/profile',live)])
+const live=process.argv[2]==='network'
+const [before,after]=await Promise.all([measure(referenceDir,live),measure('/tmp/home/profile',live)])
 console.log(JSON.stringify({secure,live,before,after}))

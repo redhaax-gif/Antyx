@@ -106,9 +106,20 @@ async def firefox(port=None):
         f'user_pref("{key}", {json.dumps(value)});\n' for key, value in settings.items()
     ), encoding='ascii')
     if os.environ.get('ANTYX_DEKTES') == '1':
+        # Both profiles use the same policy gateway only after explicit consent.
+        live = port is not None and os.environ.get('ANTYX_MEASURE') == 'network'
+        reference = Path('/tmp/reference')
+        reference.mkdir(mode=0o700)
+        common = {k: v for k, v in preferences(port if live else None).items()
+                  if k.startswith(('network.', 'browser.', 'datareporting.'))}
+        if not live:
+            common['network.proxy.type'] = 0
+        (reference / 'user.js').write_text(''.join(
+            f'user_pref("{key}", {json.dumps(value)});\n' for key, value in common.items()
+        ), encoding='ascii')
         scanner = await asyncio.create_subprocess_exec(
             '/usr/bin/node', '/run/antyx/dektes/session.mjs',
-            'filtered' if port else 'offline', os.environ.get('ANTYX_MEASURE', 'local'))
+            'network' if live else 'local')
         return await scanner.wait()
     app = await asyncio.create_subprocess_exec(
         FIREFOX, '-no-remote', '-profile', str(profile), 'about:blank')

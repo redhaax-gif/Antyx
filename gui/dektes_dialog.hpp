@@ -105,7 +105,7 @@ public:
         grid->clear(); search->clear(); filter->setCurrentIndex(0);
         search->setEnabled(false); filter->setEnabled(false);
         summary->setText("Dektès   ·   Analyse en cours");
-        subtitle->setText(live ? "Mesure IP via les destinations autorisées." : "Comparaison locale de Firefox standard et durci.");
+        subtitle->setText(live ? "Deux passages par profil sur la même route filtrée. Mesures IP, DNS et WebRTC." : "Analyse locale. Pour les mesures Internet, sélectionnez un profil filtré dans Antyx.");
         detail->setPlainText("Les 127 contrôles apparaîtront à la fin de la comparaison.");
         closeBtn->setText("Annuler");
         progress->show();

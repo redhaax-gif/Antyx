@@ -587,7 +587,20 @@ def filtered_command(args, endpoint, custom_exe=None):
         '--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'] + ([custom_exe] if custom_exe else [])
 
 
+def network_limit(control, allowed):
+    if control in (1, 2, 3):
+        name = ('api.ipify.org', 'api6.ipify.org', 'api64.ipify.org')[control-1]
+        if name not in allowed:
+            return f'{name} hors liste. Adresse de sortie non mesurée.'
+    if control in (4, 5, 6):
+        return 'DNS non observé. La sonde nécessite des sous-domaines aléatoires de test.dnscheck.tools, hors liste stricte.'
+    if control in (12, 13, 14, 54, 55) and not allowed.intersection({'api.ipquery.io', 'api.ipapi.is'}):
+        return 'api.ipquery.io et api.ipapi.is hors liste. Aucune information de réseau reçue.'
+    return None
+
+
 def measure_dektes(target, tmp, gateway, endpoint, pending):
+    allowed = set(os.environ.get('ANTYX_ALLOW', '').lower().split(','))
     bundle = Path(__file__).with_name('dektes')
     args = command(target, None, None)[:-2]
     args.extend(['--dir', '/run/antyx', '--ro-bind', str(bundle), '/run/antyx/dektes',
@@ -596,8 +609,8 @@ def measure_dektes(target, tmp, gateway, endpoint, pending):
                  '--setenv', 'ANTYX_DEKTES', '1'])
     if gateway:
         args.extend(['--ro-bind', str(endpoint), '/run/antyx/connect'])
-        if os.environ.get('ANTYX_MEASURE') == 'ip':
-            args.extend(['--setenv', 'ANTYX_MEASURE', 'ip'])
+        if os.environ.get('ANTYX_MEASURE') == 'network':
+            args.extend(['--setenv', 'ANTYX_MEASURE', 'network'])
     args.extend(['--', '/usr/bin/python3', '-I', '-B', '/run/antyx/bridge.py'])
     if not gateway:
         args.append('--offline')
@@ -635,6 +648,8 @@ def measure_dektes(target, tmp, gateway, endpoint, pending):
                             row[0] not in ('visible','info','absent','blocked','skip','unknown','lab') or
                             not isinstance(row[1], str) or len(row[1]) > 512):
                         return 69
+                    if report.get('live') and row[0] == 'unknown':
+                        row[1] = network_limit(index + 1, allowed) or row[1]
                     if index in (0, 1, 3, 9) and row[0] == 'visible':
                         row[1] = 'Adresse masquée'
             for i, pair in enumerate(zip(report['before'], report['after'])):

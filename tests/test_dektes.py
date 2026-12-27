@@ -55,6 +55,28 @@ class Dektes(unittest.TestCase):
                 shutil.copy(certutil,Path(tmp)/'dektes/certutil')
                 self.check_session(tmp,env,True)
 
+    @unittest.skipUnless(os.getenv('ANTYX_TEST_DEKTES')=='1','requires Mint Firefox')
+    def test_network_with_denied_destinations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            extract(Path(tmp))
+            env={'ANTYX_DEKTES':'1', 'PATH':'/usr/bin:/bin',
+                 'ANTYX_ALLOW':'example.com', 'ANTYX_MEASURE':'network'}
+            helper = ROOT/'build/dektes-tools/certutil'
+            if helper.is_file():
+                shutil.copy(helper,Path(tmp)/'dektes/certutil')
+            lines, rows=self.check_session(tmp,env,helper.is_file())
+            self.assertFalse(any(line.startswith(b'EVENT ALLOW ') for line in lines))
+            for domain in (b'api.ipify.org', b'ws.dnscheck.tools'):
+                self.assertTrue(any(line.startswith(b'EVENT DENY '+domain+b' ') for line in lines),domain)
+            for col in (1,2):
+                self.assertTrue(all(row[col][0]!='lab' for row in rows))
+                for i in (1,2,3,4,5,6,10,11):
+                    self.assertEqual(rows[i-1][col][0],'unknown',i)
+                self.assertIn('api.ipify.org hors liste', rows[0][col][1])
+                self.assertIn('test.dnscheck.tools',rows[3][col][1])
+                self.assertEqual(rows[119][col][0],'info')
+            self.assertIn('WebRTC indisponible',rows[9][2][1])
+
     def check_session(self,tmp,env,tls=False):
         result=sp.run(['/usr/bin/python3','-I','-B','launcher.py','/usr/lib/firefox/firefox'],
                       env=env,cwd=tmp,timeout=80,stdout=sp.PIPE)
@@ -72,6 +94,7 @@ class Dektes(unittest.TestCase):
             print(lines[-1],col,measured,counts)
             self.assertGreater(measured,80)
         self.assertNotIn(b'127.0.0.1:',result.stdout)
+        return lines,rows
 
 if __name__=='__main__':
     unittest.main()

@@ -487,11 +487,11 @@ public:
         }
         bool live = false;
         if (filteredProfile()) {
-            QMessageBox ask(QMessageBox::Question, "Dektès", "Inclure la mesure de l’adresse IP de sortie ?",
+            QMessageBox ask(QMessageBox::Question, "Dektès", "Tester le réseau des deux profils Firefox ?",
                             QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, this);
-            ask.setInformativeText("ipify, IPQuery et ipapi.is verront votre IP si leurs domaines sont autorisés. La référence reste locale.");
+            ask.setInformativeText("Les deux profils utiliseront la même route filtrée, deux fois. Les services autorisés (ipify, IPQuery, ipapi.is, dnscheck.tools et Cloudflare STUN) peuvent voir votre IP de sortie ou vos résolveurs. Aucune permission supplémentaire ne sera accordée.");
             ask.button(QMessageBox::No)->setText("Local uniquement");
-            ask.button(QMessageBox::Yes)->setText("Inclure la mesure IP");
+            ask.button(QMessageBox::Yes)->setText("Tester le réseau");
             ask.button(QMessageBox::Cancel)->setText("Annuler");
             ask.setDefaultButton(QMessageBox::No);
             const int answer=ask.exec();
@@ -1388,7 +1388,7 @@ private:
         env.remove(QStringLiteral("ANTYX_PROXY_APP"));
         env.remove(QStringLiteral("ANTYX_SCREEN"));
         env.remove(QStringLiteral("ANTYX_MEASURE"));
-        if (dektes && live) env.insert("ANTYX_MEASURE","ip");
+        if (dektes && live) env.insert("ANTYX_MEASURE","network");
         env.remove(QStringLiteral("ANTYX_DEKTES"));
         if (dektes) env.insert(QStringLiteral("ANTYX_DEKTES"), QStringLiteral("1"));
         if (!allowDomains.isEmpty()) {
